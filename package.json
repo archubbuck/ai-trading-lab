@@ -1,6 +1,6 @@
 {
   "name": "ai-trading-lab",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,7 +11,9 @@
     "build": "next build",
     "start": "next start",
     "test": "node --test test/*.test.mjs",
-    "test:sdk": "node --test test/sdk.integration.mjs"
+    "test:sdk": "node --test test/sdk.integration.mjs",
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "test:postgres": "node --test test/postgres.integration.mjs"
   },
   "dependencies": {
     "next": "^15.5.0",
@@ -25,6 +27,7 @@
     "@accelerate/data": "0.8.0",
     "@accelerate/messaging": "0.3.0",
     "@accelerate/ai": "0.4.9",
-    "@accelerate/http": "0.3.8"
+    "@accelerate/http": "0.3.8",
+    "pg": "8.16.3"
   }
 }

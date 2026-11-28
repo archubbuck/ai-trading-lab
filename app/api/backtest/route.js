@@ -18,6 +18,6 @@ export async function POST(req){
     const data=source==='alpaca'?await alpacaHistory(input,req.signal):source==='upload'?{bars:input.bars,benchmark:input.benchmark,source:'user-supplied'}:{...fixture(42),source:'synthetic fixture'};
     const result=runBacktest({bars:input.strategy==='benchmark'?data.benchmark:data.bars,benchmark:data.benchmark,strategy:input.strategy,capital:input.capital,costBps:input.costBps},money);
     logger.info('Backtest completed',{strategy:result.strategy,source:data.source});
-    return Response.json({...result,source:data.source,feed:data.feed,adjustment:data.adjustment,symbol:data.symbol,benchmarkSymbol:data.benchmarkSymbol,requestedStart:data.requestedStart,requestedEnd:data.requestedEnd,observationCount:data.bars.length,runAt:systemClock.now().toISOString()},{headers:{'Cache-Control':'no-store'}});
+    return Response.json({...result,source:data.source,feed:data.feed,adjustment:data.adjustment,symbol:data.symbol,benchmarkSymbol:data.benchmarkSymbol,requestedStart:data.requestedStart,requestedEnd:data.requestedEnd,datasetId:data.datasetId,cacheHit:data.cacheHit,retrievedAt:data.retrievedAt,observationCount:data.bars.length,runAt:systemClock.now().toISOString()},{headers:{'Cache-Control':'no-store'}});
   }catch(e){return Response.json({error:e instanceof Error?e.message:'Backtest failed'},{status:400,headers:{'Cache-Control':'no-store'}})}
 }
