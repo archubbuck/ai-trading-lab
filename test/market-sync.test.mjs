@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeCalendar,coverage,completedSessions} from '../lib/exchange-calendar.mjs';
+import {ingestionWindow} from '../lib/market-sync.mjs';
+test('exchange session times respect DST and early closures',()=>{const s=normalizeCalendar([{date:'2024-01-03',open:'09:30',close:'16:00'},{date:'2024-07-03',open:'09:30',close:'13:00'}],'2024-01-01','2024-07-05');assert.equal(s[0].open,'2024-01-03T14:30:00.000Z');assert.equal(s[1].close,'2024-07-03T17:00:00.000Z');assert.equal(completedSessions(s,new Date('2024-07-03T16:59:00Z')).length,1)});
+test('coverage reports missing and unexpected sessions without manufacturing bars',()=>{assert.deepEqual(coverage([{date:'2024-07-05'}],[{date:'2024-07-03'}]),{expected:1,observed:1,missing:['2024-07-03'],unexpected:['2024-07-05']});assert.throws(()=>normalizeCalendar([{date:'2024-07-06',open:'09:30',close:'16:00'}],'2024-07-01','2024-07-07'))});
+test('bounded ingestion resumes after checkpoint and excludes current UTC date',()=>{const now=new Date('2024-07-10T02:00:00Z');assert.deepEqual(ingestionWindow('2024-07-08',now),{start:'2024-07-09',end:'2024-07-09'});assert.equal(ingestionWindow('2024-07-09',now),null);assert.deepEqual(ingestionWindow('2024-01-01',now),{start:'2024-01-02',end:'2024-02-02'});assert.deepEqual(ingestionWindow(null,now),{start:'2024-06-09',end:'2024-07-09'})});
