@@ -4,6 +4,7 @@ import {createPaperBook,reconcilePaperBook,reversePaperFill,setPaperHalt} from '
 import {proposeOrder,decideOrder,simulateApprovedOrder} from '../../../lib/paper-orders.mjs';
 import {markPaperBook,loadPaperQuotes} from '../../../lib/paper-valuation.mjs';
 import {audited} from '../../../lib/operations.mjs';
+import {portfolioValuations,quoteSnapshotStatus} from '../../../lib/paper-insights.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export const maxDuration=60;
@@ -44,7 +45,10 @@ export async function GET(req){
  const marks=(await tx.query('SELECT peak_equity,day_opening_equity,session_date::text,marked_at FROM lab_paper_risk_marks WHERE book_id=$1',[id])).rows[0]??null;
  const cash=(await tx.query("SELECT COALESCE(sum(signed_units),0)::text AS minor FROM accelerate_ledger_lines WHERE book=$1 AND account_id='cash'",[id])).rows[0].minor;
  const events=(await tx.query('SELECT order_id,action,reason,occurred_at FROM lab_paper_order_events WHERE book_id=$1 ORDER BY occurred_at DESC LIMIT 50',[id])).rows;
- return {book,positions,orders,fills,marks,events,capabilities,cashMinor:cash,externalExecution:false};
+ const halts=(await tx.query('SELECT actor_id,halted,reason,occurred_at FROM lab_paper_halt_events WHERE book_id=$1 ORDER BY occurred_at DESC,id LIMIT 50',[id])).rows;
+ const valuations=await portfolioValuations(tx,{tenantId:subject.tenantId,bookId:id});
+ const valuationStatus=quoteSnapshotStatus(valuations.at(-1),cash,positions);
+ return {book,positions,orders,fills,marks,events,halts,valuations,valuationStatus,capabilities,cashMinor:cash,externalExecution:false};
  });
  return detail?reply(detail):reply({error:'Not found'},404);
  }catch{return reply({error:'Portfolio storage unavailable'},503)}
@@ -64,7 +68,10 @@ export async function POST(req){
  if(input.action==='halt')return reply(await setPaperHalt(db,{...scope,halted:input.halted,reason:input.reason}));
  if(input.action==='reconcile')return reply(await reconcilePaperBook(db,scope));
  if(input.action==='reverse')return reply(await reversePaperFill(db,{...scope,fillId:input.fillId,reason:input.reason}));
- if(input.action==='mark')return reply(await markPaperBook(db,scope));
+ if(input.action==='mark'){
+  const outcome=await markPaperBook(db,scope);
+  return reply(outcome,outcome.marked?200:409);
+ }
  if(input.action==='propose')return audited('paper.propose',subject,async()=>{
   const book=(await db.query(`
    SELECT b.halted,o.id AS existing_order FROM lab_paper_books b

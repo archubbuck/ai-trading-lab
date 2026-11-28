@@ -21,6 +21,7 @@ GRANT SELECT, INSERT ON
   public.lab_batch_access,
   public.lab_paper_fills,
   public.lab_paper_order_events,
+  public.lab_paper_valuations,
   public.lab_strategy_versions,
   public.lab_strategy_review_events,
   public.lab_workflow_access
@@ -46,3 +47,4 @@ TO lab_runtime;
 GRANT SELECT, UPDATE ON public.lab_market_watch TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.accelerate_quotas, public.lab_market_leases TO lab_runtime;
 GRANT INSERT ON public.accelerate_audit_events, public.lab_paper_halt_events, public.accelerate_provenance_artifacts TO lab_runtime;
+GRANT SELECT ON public.lab_paper_halt_events TO lab_runtime;
