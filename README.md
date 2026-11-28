@@ -1,3 +1,60 @@
 # AI Trading Lab
 
 Initial local-only research and historical paper-simulation MVP built against the consolidated Accelerate SDK. No live brokerage integration, real funds, credentials, cloud resources or real market data are included.
+
+## Start
+
+Node 24 recommended (Node 22+ required). Install the pinned Accelerate npm packages and the Next.js application dependencies. Do not expose this demo on the internet: its identity is intentionally fixed and is not real authentication.
+
+```sh
+npm install
+npm test
+npm run test:sdk
+cp .env.example .env.local
+npm run dev -- --hostname 127.0.0.1
+```
+
+Open http://localhost:3000. Run `npm run build` to verify production compilation; deployment is not enabled. Keep `LAB_LOCAL_DEMO` unset in hosted environments.
+
+## Available features
+
+- Local browser research registry for three experimental rules and a matched-allocation buy-and-hold control.
+- Deterministic synthetic daily bars or supplied aligned JSON bars; minimum 202, maximum 5000 observations. Synthetic weekdays are not a real exchange calendar.
+- 200-bar warmup, close-time signals, next-open execution, configurable capital and transaction cost, long-only whole shares, 10% maximum entry allocation, 20% cash reserve at entry. Position exposure can drift after entry. Mark-to-market final equity; open positions are not forcibly liquidated.
+- Equity curve, trade journal, return, maximum drawdown, illustrative annualized Sharpe (252 days, zero risk-free rate). No survivorship, corporate action, tax, liquidity or dividend model. Do not interpret fixture returns as empirical evidence.
+- Server-side demo authorization; the default endpoint is disabled unless explicitly enabled. There is no real user login.
+
+Custom dataset format (provide at least 202 aligned, sorted rows in each array):
+
+```json
+{"bars":[{"date":"2024-01-02","open":100,"close":101}],"benchmark":[{"date":"2024-01-02","open":400,"close":402}]}
+```
+
+Use consistent split/dividend-adjustment conventions for open and close. The upload is processed in memory and is not persisted. The benchmark strategy uses the supplied benchmark series at the same allocation as the tested strategy; it is not a fully invested total-return SPY benchmark.
+
+## SDK integration
+
+Pinned versions are from the upstream `packages/sdk/README.md` inspected at implementation time. They are not independently confirmed to be published. Imports use consolidated family subpaths only.
+
+| Capability | Current integration |
+| --- | --- |
+| `@accelerate/core/decimal` | Cash and fill accounting, explicit half-even rounding |
+| `@accelerate/core/time` | Run timestamp |
+| `@accelerate/identity/authorization` | Backend demo role and permission checks |
+| `@accelerate/observability/logging` | Structured completion logging |
+| `@accelerate/testing/fixtures` | Seeded synthetic data |
+| `@accelerate/sdk` | Catalog dependency for future discovery |
+| `@accelerate/data`, `@accelerate/messaging`, `@accelerate/ai` | Pinned for subsequent work; not yet used by runtime |
+
+Domain tests use a deliberately independent integer-cent adapter; the SDK integration test imports the real published packages, never substitutes a mock package. The local environment could not resolve registry.npmjs.org, so installation, SDK test and Next.js build have not been verified. CI is configured to run those steps on GitHub once committed.
+
+## Remaining implementation (not implemented)
+
+1. Verify published SDK artifacts, run scaffolding/agent tooling, add lockfile and CI release gate. Adopt Nx TypeScript workspace if needed as domain modules expand.
+2. Add real authentication/OIDC, contextual authorization, service identities and hosted tenant isolation. Never use the demo role on a hosted service.
+3. Neon persistence and migration orchestration using `@accelerate/data/postgres`, `@accelerate/data/migrations/postgres`; journal using `@accelerate/data/ledger/postgres`, time-series storage, provenance and experiments.
+4. Durable research ingestion and scheduling using `@accelerate/messaging/workflows/postgres`, jobs, outbox, events, scheduler. Integrate `@accelerate/data/document-ingestion`, search, and provenance; validate current API signatures before coding.
+5. AI research extraction using `@accelerate/ai/structured`, gateway, durable agents and PostgreSQL budgets, with source evidence and human approval. No model can execute trades.
+6. Licensed historical market data and point-in-time security universe; corporate actions, trading calendar, validation of the original 60 strategy candidates, walk-forward validation and untouched holdout. Current rules are simplified experiments, not exact replications of the initial strategy specifications.
+7. Persistent multi-asset portfolios, exact ledger reconciliation, portfolio risk limits, deterministic execution simulator and independent benchmarks. Then Alpaca paper-only adapter, idempotent order handling, emergency halt, reconciliation and integration tests. No live-trading capability.
+8. Deploy web and worker separately after configuration, real authentication, isolation, migrations, persistence, operational checks and approved infrastructure. Vercel and Neon are intended targets, not provisioned resources.
