@@ -83,3 +83,11 @@ Use the Vercel Marketplace Clerk integration or standard Clerk keys. The applica
 
 ## Operational diagnostics
 Authenticated `/api/health` reports sanitized database, migration and provider-configuration health. Research operations emit correlation IDs, elapsed time, and append-only Accelerate audit events. The SDK emits a counter, duration histogram and spans through OpenTelemetry when a provider is registered. Audit triggers reject UPDATE, DELETE and TRUNCATE. Audit storage failures return 503. Inspect persisted results before retrying. The market and research cron flags default to disabled and require production. External paper brokerage and AI inference remain disabled.
+
+## Saved research and paper portfolios
+
+Saved run history is tenant-scoped. Use the status filter and pagination in Batch Research to find a result and export its content-addressed JSON artifact. An export checks its hash before returning the stored data. Batch leaderboards group results by identical session dates, source, feed and adjustment. Each comparison uses the capital and transaction costs of its batch.
+
+Internal paper proposals and executions both require fresh server-side quotes, a reconciled book, an open exchange session and a current risk baseline. Execution also requires independent approval. A risk administrator can halt the book and reverse the latest active fill using a reason. The correction appends an offsetting journal entry, preserves the original receipt and restores positions and cash in the same transaction.
+
+The production market cron syncs up to two watchlist symbols per invocation. If coverage is incomplete, the worker keeps the existing checkpoint, logs a sanitized failure code, and retries that range on a later run.

@@ -47,7 +47,7 @@ test('PostgreSQL migration, cache and shared quota integration',{skip:!process.e
 });
 
 import {access} from '../lib/access.mjs';
-import {saveBatch,listBatches} from '../lib/batch-store.mjs';
+import {saveBatch,listBatches,batchPage,getBatch} from '../lib/batch-store.mjs';
 import {createPostgresScopedGrantStore} from '@accelerate/identity/authorization/postgres/scoped';
 import {createScopedAuthorization} from '@accelerate/identity/authorization/scoped';
 import {permissions} from '../lib/access.mjs';
@@ -76,6 +76,22 @@ test('tenant access, grant isolation, revoked verifier and scoped results',{skip
  const id=await saveBatch(db,{status:'complete',mode:'test',configuration:{tag}},a);
  assert.ok((await listBatches(db,a)).some(x=>x.id===id));
  assert.ok(!(await listBatches(db,b)).some(x=>x.id===id));
+ const artifact={status:'partial',mode:'independent portfolios',configuration:{tag},cohorts:[[{run:{trades:[{shares:1}],equity:[{value:101}]}}]]};
+ const partial=await saveBatch(db,artifact,a);
+ await saveBatch(db,{...artifact,mode:'workflow-asset'},a);
+ const independent=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+  const first=await batchPage(independent,a,{limit:1});
+  assert.equal(first.batches[0].id,partial);
+  assert.equal(first.nextCursor,partial);
+  const second=await batchPage(independent,a,{limit:1,cursor:partial});
+  assert.equal(second.batches[0].id,id);
+  assert.equal(second.nextCursor,null);
+  assert.deepEqual((await batchPage(independent,a,{status:'partial'})).batches.map(row=>row.id),[partial]);
+  assert.deepEqual(await getBatch(independent,a,partial),artifact);
+  assert.equal(await getBatch(independent,b,partial),null);
+  assert.deepEqual(await batchPage(independent,b,{cursor:partial}),{batches:[],nextCursor:null});
+ }finally{await independent.close()}
  revoked=true;
  assert.equal(await access(req(),'research.read',{db,env,verify}),null);
  await db.query('UPDATE lab_memberships SET active=false WHERE tenant_id=$1 AND identity_id=$2',[b,v]);
@@ -91,7 +107,7 @@ test('strategy versions are immutable and lifecycle reviews are tenant isolated'
 
 test('strategy reviewer permission is distinct and stale decisions are rejected',{skip:!process.env.TEST_DATABASE_URL},async()=>{const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));try{await migrateLab(db);const tag=crypto.randomUUID(),tenant='review-'+tag,u='user_reviewer_'+tag,v='user_researcher_'+tag;await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenant]);await db.query('INSERT INTO accelerate_identities(id) VALUES($1),($2)',[u,v]);await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES($1,$2),($1,$3)',[tenant,u,v]);const grants=createPostgresScopedGrantStore(db);for(const [userId,roleId] of [[u,'strategy-reviewer'],[v,'researcher']])await grants.changeAssignment({action:'assign',actorId:'ci',assignment:{userId,roleId,scope:{kind:'tenant',tenantId:tenant}}});const req=new Request('https://lab.test/api/strategies',{method:'POST',headers:{origin:'https://lab.test'}}),env={NODE_ENV:'production',LAB_APP_URL:'https://lab.test'};assert.equal(await access(req,'research.review',{db,env,verify:async()=>v}),null);assert.equal(await access(req,'backtests.run',{db,env,verify:async()=>u}),null);assert.deepEqual(await access(req,'research.review',{db,env,verify:async()=>u}),{id:u,tenantId:tenant});const input={tenantId:tenant,actorId:u,id:'momentum',version:'1.0.0',from:'candidate',to:'validated',evidence:'CI fixture only'};await reviewStrategy(db,input);await assert.rejects(reviewStrategy(db,input),/Strategy review changed/)}finally{await db.close()}});
 
-import {createPaperBook,setPaperHalt,reconcilePaperBook} from '../lib/paper-store.mjs';
+import {createPaperBook,setPaperHalt,reconcilePaperBook,recordSimulatedFill,reversePaperFill} from '../lib/paper-store.mjs';
 import {proposeOrder,decideOrder,simulateApprovedOrder} from '../lib/paper-orders.mjs';
 import {markPaperBook} from '../lib/paper-valuation.mjs';
 test('paper orders serialize risk and fills, preserve receipts and isolate tenants',{skip:!process.env.TEST_DATABASE_URL},async()=>{
@@ -107,14 +123,21 @@ test('paper orders serialize risk and fills, preserve receipts and isolate tenan
  await db.query("INSERT INTO lab_market_sessions(session_date,open_at,close_at,source) VALUES('2024-07-03','2024-07-03T13:30:00Z','2024-07-03T17:00:00Z','CI fixture') ON CONFLICT DO NOTHING");
  assert.equal((await markPaperBook(db,{...scope,now,clock:()=>now,loadQuotes:async()=>({})})).marked,true);
  const order={id:'first',symbol:'AAPL',side:'buy',shares:70,limitPrice:'100.00'};
- await proposeOrder(db,{...scope,actorId:'proposer',order});
+ const quotes={AAPL:{price:'100.00',at:now.toISOString()}};
+ const propose=(order,market=quotes)=>proposeOrder(db,{...scope,actorId:'proposer',order,quotes:market,now});
+ assert.equal((await propose(order)).reason,'HALTED');
+ await setPaperHalt(db,{...scope,actorId:'reviewer',halted:false,reason:'CI only'});
+ assert.equal((await propose({...order,id:'stale'},{AAPL:{price:'100.00',at:'2024-07-03T14:55:00Z'}})).reason,'STALE_QUOTE');
+ assert.equal((await propose({...order,id:'too-large',shares:101})).reason,'POSITION_LIMIT');
+ assert.equal((await propose(order)).state,'proposed');
  await assert.rejects(decideOrder(db,{...scope,actorId:'proposer',id:order.id,decision:'approved',reason:'fixture'}),/Independent approval/);
  await decideOrder(db,{...scope,actorId:'reviewer',id:order.id,decision:'approved',reason:'fixture'});
- const quotes={AAPL:{price:'100.00',at:now.toISOString()}};
+ await assert.rejects(decideOrder(db,{...scope,actorId:'proposer',id:order.id,decision:'approved',reason:'retry'}),/Independent approval/);
  const execute=id=>simulateApprovedOrder(db,{...scope,actorId:'operator',id,quotes,now});
+ await setPaperHalt(db,{...scope,actorId:'reviewer',halted:true,reason:'CI halt'});
  assert.equal((await execute('first')).reason,'HALTED');
  await setPaperHalt(db,{...scope,actorId:'reviewer',halted:false,reason:'CI only'});
- await proposeOrder(db,{...scope,actorId:'proposer',order:{...order,id:'second'}});
+ await propose({...order,id:'second'});
  await decideOrder(db,{...scope,actorId:'reviewer',id:'second',decision:'approved',reason:'fixture'});
  const outcomes=await Promise.all([execute('first'),execute('second')]);
  assert.equal(outcomes.filter(x=>x.state==='simulated').length,1);
@@ -124,8 +147,40 @@ test('paper orders serialize risk and fills, preserve receipts and isolate tenan
  const reconciliation=await reconcilePaperBook(db,scope);
  assert.equal(reconciliation.matched,true);assert.equal(reconciliation.cash,'93000.00');assert.equal(reconciliation.positions[0].shares,'70');
  assert.equal((await db.query('SELECT count(*)::int AS n FROM lab_paper_fills WHERE book_id=$1',[book.id])).rows[0].n,1);
+ assert.equal((await db.query("SELECT count(*)::int AS n FROM lab_paper_orders WHERE book_id=$1 AND id IN ('stale','too-large')",[book.id])).rows[0].n,0);
  await db.query("UPDATE lab_paper_positions SET shares=71 WHERE book_id=$1 AND symbol='AAPL'",[book.id]);
  const broken=await reconcilePaperBook(db,scope);assert.equal(broken.matched,false);assert.equal(broken.halted,true);
+ }finally{await db.close()}
+});
+
+test('reversals offset the newest active fill once and restore exact cash and basis',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:4}));
+ try{
+  await migrateLab(db);
+  const tenantId='reversal-'+crypto.randomUUID();
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  const book=await createPaperBook(db,{tenantId,name:'Reversal fixture',capital:'10000.00',now:new Date('2024-07-03T14:00:00Z')});
+  const scope={tenantId,bookId:book.id,actorId:'reviewer',reason:'Fixture correction'};
+  await setPaperHalt(db,{...scope,halted:false});
+  await recordSimulatedFill(db,{...scope,fill:{id:'buy',symbol:'AAPL',side:'buy',shares:10,price:'100.00',fee:'1.00',effectiveAt:'2024-07-03T15:00:00.000Z'}});
+  await recordSimulatedFill(db,{...scope,fill:{id:'sell',symbol:'AAPL',side:'sell',shares:5,price:'120.00',fee:'1.00',effectiveAt:'2024-07-03T15:01:00.000Z'}});
+  const now=new Date('2024-07-03T15:02:00Z');
+  const reverse=fillId=>reversePaperFill(db,{...scope,fillId,now});
+  await assert.rejects(reverse('sell'),/Halt the portfolio/);
+  await setPaperHalt(db,{...scope,halted:true});
+  await assert.rejects(reverse('buy'),/latest active fill/);
+  await assert.rejects(reversePaperFill(db,{...scope,tenantId:'another-tenant',fillId:'sell',now}),/Portfolio not found/);
+  const results=await Promise.all([reverse('sell'),reverse('sell')]);
+  assert.deepEqual(results,[{id:'reverse:sell',fillId:'sell'},{id:'reverse:sell',fillId:'sell'}]);
+  const restored=await reconcilePaperBook(db,scope);
+  assert.equal(restored.cash,'8999.00');
+  assert.equal(restored.positions[0].actual,'1001.00');
+  assert.equal(restored.positions[0].shares,'10');
+  assert.ok(restored.matched&&restored.halted);
+  await reverse('buy');
+  assert.equal((await reconcilePaperBook(db,scope)).cash,'10000.00');
+  const count=(await db.query('SELECT count(*)::int AS n FROM accelerate_ledger_journals WHERE book=$1 AND reversal_of IS NOT NULL',[book.id])).rows[0].n;
+  assert.equal(count,2);
  }finally{await db.close()}
 });
 
@@ -156,4 +211,37 @@ test('independent database pools share provider quota, deduplicate datasets and 
  assert.equal(await withMarketLease(b,provider,async()=>42),42);
  assert.equal((await a.query('SELECT owner FROM lab_market_leases WHERE key=$1',[provider])).rows.length,0);
  }finally{await Promise.all([a.close(),b.close()])}
+});
+
+import {syncMarket} from '../lib/market-sync.mjs';
+test('market worker retries gaps, advances both watched symbols and never duplicates bars',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const first='T'+crypto.randomUUID().slice(0,8).toUpperCase();
+ const second='U'+crypto.randomUUID().slice(0,8).toUpperCase();
+ try{
+  await migrateLab(db);
+  await db.query("INSERT INTO lab_market_watch(symbol,last_session) VALUES($1,'2023-12-29'),($2,'2023-12-29')",[first,second]);
+  const days=['2024-01-02','2024-01-03','2024-01-04'];
+  let incomplete=true,requests=0;
+  const now=new Date('2024-01-05T16:00:00Z');
+  const loadCalendar=async()=>days.map(date=>({date,open:'09:30',close:'16:00'}));
+  const loadBars=async({symbol,end})=>{
+   requests++;
+   assert.equal(end,days.at(-1));
+   return {symbol,feed:'iex',adjustment:'split',bars:(incomplete&&symbol===second?days.slice(0,2):days).map(date=>({date,open:100,high:102,low:99,close:101,volume:1000}))};
+  };
+  const options={now,loadCalendar,loadBars};
+  assert.deepEqual(await syncMarket(db,options),{inspected:2,advanced:1,errors:1,failures:[{symbol:second,reason:'INCOMPLETE_COVERAGE'}]});
+  incomplete=false;
+  assert.equal((await syncMarket(db,options)).advanced,1);
+  assert.equal((await syncMarket(db,options)).advanced,0);
+  assert.equal(requests,3);
+  const rows=(await db.query("SELECT symbol,count(*)::int AS bars,max(session_date)::text AS last FROM lab_daily_bars WHERE symbol IN ($1,$2) GROUP BY symbol ORDER BY symbol",[first,second])).rows;
+  assert.deepEqual(rows,[{symbol:first,bars:3,last:'2024-01-04'},{symbol:second,bars:3,last:'2024-01-04'}]);
+ }finally{
+  try{
+   await db.query('DELETE FROM lab_daily_bars WHERE symbol IN ($1,$2)',[first,second]);
+   await db.query('DELETE FROM lab_market_watch WHERE symbol IN ($1,$2)',[first,second]);
+  }finally{await db.close()}
+ }
 });
