@@ -1,3 +1,4 @@
+import {audited} from '../../../../lib/operations.mjs';
 import {access,forbidden} from '../../../../lib/access.mjs';
 import {runtimeDb} from '../../../../lib/db.mjs';
 import {researchRunner,publicStatus} from '../../../../lib/research-workflows.mjs';
@@ -25,9 +26,7 @@ export async function POST(req,{params}){
  try{const c=await context(req,params,'backtests.run');if(c.error)return c.error;
  const raw=await req.text();if(raw.length>1024)return reply({error:'Payload too large'},413);
  const {action}=JSON.parse(raw);
- if(action==='cancel')await c.runner.cancel(c.id);
- else if(action==='advance')await c.runner.tick(c.id);
- else return reply({error:'Unsupported action'},400);
- return reply(publicStatus(await c.runner.inspect(c.id)));
+ if(!['cancel','advance'].includes(action))return reply({error:'Unsupported action'},400);
+ return audited(action==='cancel'?'research.cancel':'research.advance',c.subject,async()=>{if(action==='cancel')await c.runner.cancel(c.id);else await c.runner.tick(c.id);return reply(publicStatus(await c.runner.inspect(c.id)));});
  }catch{return reply({error:'Unable to advance job'},503)}
 }
