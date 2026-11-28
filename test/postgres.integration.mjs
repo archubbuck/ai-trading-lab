@@ -852,3 +852,38 @@ test('daily inbox uses persisted UTC metrics, deduplicates delivery and exposes 
   assert.equal(failed.body,null);
  }finally{await Promise.all([db.close(),other.close()])}
 });
+
+import { releaseReadiness } from '../lib/release-readiness.mjs';
+import { inspectRecovery } from '../scripts/recovery-check.mjs';
+
+test('release posture rejects migration ownership and operator bindings while recovery inspection is read-only',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const owner=createPostgresDatabase(new pg.Pool({connectionString}));
+ const role='lab_smoke_'+crypto.randomUUID().replaceAll('-','');
+ let runtime;
+ const env={VERCEL_ENV:'production',LAB_APP_URL:'https://ai-trading-lab-accelerate-dabb0854.vercel.app',CRON_SECRET:'fixture'};
+ try{
+  await migrateLab(owner);
+  await owner.query(`CREATE ROLE ${role}`);
+  await owner.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+  await owner.query(`GRANT SELECT ON public.accelerate_migrations TO ${role}`);
+  await owner.query(`GRANT INSERT ON public.accelerate_audit_events TO ${role}`);
+  runtime=createPostgresDatabase(new pg.Pool({connectionString,options:'-c role='+role}));
+  const ok=await releaseReadiness(runtime,env);
+  assert.equal(ok.ready,true);
+  assert.deepEqual(ok.migrations,{applied:manifest.length,pending:0});
+  assert.equal((await releaseReadiness(owner,env)).checks.runtimeLeastPrivilege,false);
+  const unsafe=await releaseReadiness(runtime,{...env,DATABASE_POSTGRES_PASSWORD:'fixture-never-return'});
+  assert.equal(unsafe.ready,false);
+  assert.equal(unsafe.checks.unusedDatabaseBindingsAbsent,false);
+  assert.doesNotMatch(JSON.stringify(unsafe),/fixture-never-return/);
+  const recovered=await inspectRecovery(owner);
+  assert.equal(recovered.passed,true);
+  assert.equal(recovered.readOnly,true);
+  assert.equal(recovered.appliedMigrations,manifest.length);
+  assert.match(recovered.counts.paper_journals,/^\d+$/);
+ }finally{
+  if(runtime)await runtime.close();
+  await owner.close();
+ }
+});
