@@ -65,3 +65,8 @@ GRANT SELECT, INSERT ON public.accelerate_schedules, public.accelerate_schedule_
 GRANT UPDATE (status,next_at) ON public.accelerate_schedules TO lab_runtime;
 GRANT UPDATE (status,reason,reviewer_id,reviewed_at) ON public.lab_discovery_candidates TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.lab_discovery_settings TO lab_runtime;
+
+GRANT SELECT, INSERT ON public.accelerate_outbox, public.accelerate_outbox_receipts, public.lab_daily_reports TO lab_runtime;
+GRANT UPDATE (status,attempt,available_at,token,published_at) ON public.accelerate_outbox TO lab_runtime;
+GRANT UPDATE (delivered_at,suppressed) ON public.lab_daily_reports TO lab_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.lab_report_preferences TO lab_runtime;
