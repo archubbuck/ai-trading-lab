@@ -1,3 +1,8 @@
 'use client';
+import {useAuth,UserButton} from '@clerk/nextjs';
 import {useEffect,useState} from 'react';
-export default function AuthControls(){const [state,S]=useState(null);useEffect(()=>{fetch('/api/auth/session').then(r=>r.json()).then(S).catch(()=>S({signedIn:false}))},[]);async function logout(){const r=await fetch('/api/auth/logout',{method:'POST'});if(r.ok)location.reload()}return <nav style={{padding:'12px 20px'}}>{state?.signedIn?state.local?'Local demo':<button onClick={logout}>Sign out</button>:<a href="/api/auth/login">Sign in</a>}</nav>}
+export default function AuthControls(){
+ const {isSignedIn,isLoaded}=useAuth();const [allowed,A]=useState(null);
+ useEffect(()=>{if(isSignedIn)fetch('/api/auth/session',{cache:'no-store'}).then(r=>r.json()).then(x=>A(x.signedIn)).catch(()=>A(false));else A(null)},[isSignedIn]);
+ return <nav style={{padding:'12px 20px',display:'flex',gap:12,alignItems:'center'}}>{!isLoaded?'Loading…':isSignedIn?<><UserButton/>{allowed===false&&<span>Account awaiting administrator approval.</span>}</>:<a href="/sign-in">Sign in</a>}</nav>
+}

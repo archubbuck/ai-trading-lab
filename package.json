@@ -29,6 +29,6 @@
     "@accelerate/ai": "0.4.9",
     "@accelerate/http": "0.3.8",
     "pg": "8.16.3",
-    "openid-client": "6.9.1"
+    "@clerk/nextjs": "^6.0.0"
   }
 }
