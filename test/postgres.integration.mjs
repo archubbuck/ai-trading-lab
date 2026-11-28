@@ -887,3 +887,63 @@ test('release posture rejects migration ownership and operator bindings while re
   await owner.close();
  }
 });
+
+import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST } from '../lib/alpaca-paper.mjs';
+
+test('paper submissions use one POST across pools and reconcile an ambiguous outcome without resending',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const accountId=crypto.randomUUID(), remoteId=crypto.randomUUID();
+ const account={id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false};
+ const env={VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
+  ALPACA_PAPER_API_KEY_ID:'fixture',ALPACA_PAPER_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
+ const terms={symbol:'AAPL',side:'buy',shares:2,limitPrice:'100.00'};
+ const clientId=paperClientOrderId(accountId,'first'), rejectedId=paperClientOrderId(accountId,'rejected');
+ const goneId=paperClientOrderId(accountId,'never-confirmed'), successId=paperClientOrderId(accountId,'confirmed');
+ const orders=new Map();
+ let submits=0;
+ const transport={async send(req){
+  if (req.url==='/v2/account') return {status:200,body:account};
+  if (req.method==='GET') {
+   const key=new URL(req.url,PAPER_HOST).searchParams.get('client_order_id');
+   return orders.has(key)?{status:200,body:orders.get(key)}:{status:404};
+  }
+  assert.equal(req.method,'POST');
+  assert.equal(req.url,'/v2/orders');
+  submits++;
+  const key=req.body.client_order_id;
+  if (key===rejectedId) return {status:403,body:{message:'fixture-insufficient-buying-power'}};
+  if (key===clientId || key===successId) orders.set(key,{...req.body,id:remoteId,status:'accepted',filled_qty:'0'});
+  if (key===successId) return {status:201,body:orders.get(key)};
+  throw Error('lost broker response');
+ }};
+ try{
+  await migrateLab(db);
+  const a=createPaperBroker({db,transport,env}), b=createPaperBroker({db:other,transport,env});
+  await Promise.all([a.submit(terms,clientId),b.submit(terms,clientId)]);
+  const observed=await b.submit(terms,clientId);
+  assert.equal(observed.status,'observed');
+  assert.equal(observed.order.id,remoteId);
+  assert.equal(submits,1);
+  await assert.rejects(a.submit({...terms,shares:3},clientId),/Conflicting paper order identity/);
+  orders.set(clientId,{...paperOrderPayload({...terms,shares:5},clientId),id:remoteId,status:'accepted',filled_qty:'0'});
+  await assert.rejects(b.submit(terms,clientId),/different terms/);
+  const denied=await a.submit(terms,rejectedId);
+  assert.equal(denied.status,'rejected');
+  assert.deepEqual(await b.submit(terms,rejectedId),denied);
+  assert.equal(submits,2);
+  assert.equal((await a.submit(terms,goneId)).status,'unknown');
+  await db.query("UPDATE accelerate_idempotency SET expires=clock_timestamp()-interval '1 second' WHERE key LIKE 'alpaca-paper:%'");
+  assert.equal((await b.submit(terms,goneId)).status,'unknown');
+  assert.equal(submits,3);
+  // Even when temporary idempotency state is lost, a durable intent can only reconcile.
+  await db.query("DELETE FROM accelerate_idempotency WHERE key LIKE 'alpaca-paper:%'");
+  assert.equal((await b.submit(terms,goneId)).status,'unknown');
+  assert.equal(submits,3);
+  const accepted=await a.submit(terms,successId);
+  assert.equal(accepted.order.status,'accepted');
+  assert.deepEqual(await b.submit(terms,successId),accepted);
+  assert.equal(submits,4);
+ }finally{await Promise.all([db.close(),other.close()])}
+});

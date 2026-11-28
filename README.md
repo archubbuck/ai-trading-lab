@@ -184,3 +184,11 @@ Apply `accelerate-outbox/1` and `lab-daily-reports/1` and then their restricted 
 ### Production release gate
 
 See the [production verification and recovery runbook](docs/release-runbook.md) for the authenticated smoke, deployment settings, credential separation and restore evidence. The operator-only `/api/diagnostics/release` reports sanitized readiness checks.
+
+### Alpaca paper broker boundary
+
+The application defaults to internal simulation. The operator-only `/api/diagnostics/paper` can verify a configured dedicated paper account when explicitly enabled. There is no hosted route that submits or cancels broker orders. Do not activate external execution until broker-to-portfolio mapping, risk rechecks, fill reconciliation, cancellation recovery and sandbox checks are complete.
+
+The adapter accepts whole-share day limit orders only. Its endpoint is pinned to `https://paper-api.alpaca.markets`, redirects are rejected, and every operation verifies the dedicated paper account using separate paper credentials. The server derives the stable client order ID from the internal book and order identities. Before a first submit, the adapter commits a permanent intent and an Accelerate idempotency claim. Concurrent, interrupted, expired and conflicting requests cannot issue a second POST. Uncertain outcomes require reconciliation by client order ID. A successful cancellation request is distinct from confirmation that the order is cancelled. No external fill is posted to the local ledger by this adapter.
+
+[Alpaca client order lookup](https://docs.alpaca.markets/us/reference/getorderbyclientorderid) · [Alpaca paper trading](https://docs.alpaca.markets/us/docs/paper-trading)

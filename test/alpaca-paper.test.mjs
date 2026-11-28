@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST } from '../lib/alpaca-paper.mjs';
+
+const accountId='4a8b03dc-9c4c-4b69-94e5-3080490783a2';
+const id='2bf16571-fc1e-4c37-9181-01f1a38b8dce';
+const env={
+ VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
+ ALPACA_PAPER_API_KEY_ID:'fixture-key',ALPACA_PAPER_API_SECRET_KEY:'fixture-secret',ALPACA_PAPER_ACCOUNT_ID:accountId
+};
+const account={id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false,secretField:'never returned'};
+const clientId=paperClientOrderId('book','order');
+const terms={symbol:'AAPL',side:'buy',shares:2,limitPrice:'100.00'};
+const raw={...paperOrderPayload(terms,clientId),id,status:'new',filled_qty:'0',limit_price:'100.0000',secretField:'never returned'};
+
+test('paper broker requires explicit production opt-in, dedicated credentials and exact paper host',async()=>{
+ const {LAB_EXTERNAL_PAPER_ENABLED,...disabled}=env;
+ assert.throws(()=>createPaperBroker({env:disabled}),/disabled/);
+ assert.throws(()=>createPaperBroker({env:{...env,VERCEL_ENV:'preview'}}),/disabled/);
+ assert.throws(()=>createPaperBroker({env:{...env,ALPACA_TRADING_BASE_URL:'https://api.alpaca.markets'}}),/Paper-only/);
+ assert.throws(()=>createPaperBroker({env:{...env,ALPACA_PAPER_API_SECRET_KEY:'',ALPACA_API_SECRET_KEY:'market'}}),/Dedicated/);
+ const broker=createPaperBroker({env,transport:{send:()=>assert.fail('Unpersisted submissions must not contact the broker')}});
+ await assert.rejects(broker.submit(terms,clientId),/idempotency/);
+ assert.throws(()=>paperOrderPayload({...terms,symbol:'AAPL/../../'},clientId),/Invalid paper order/);
+});
+
+test('paper account and order snapshots are reduced to intended fields before use',async()=>{
+ const transport={async send(req){
+  assert.equal(req.method,'GET');
+  if (req.url==='/v2/account') return {status:200,body:account};
+  assert.equal(new URL(req.url,PAPER_HOST).searchParams.get('client_order_id'),clientId);
+  return {status:200,body:{...raw,status:'partially_filled',filled_qty:'1.25'}};
+ }};
+ const broker=createPaperBroker({env,transport});
+ assert.deepEqual(await broker.account(),{id:accountId,status:'ACTIVE'});
+ assert.deepEqual(await broker.lookup(clientId),{
+  id,clientOrderId:clientId,symbol:'AAPL',side:'buy',quantity:'2',limitPrice:'100.00',status:'partially_filled',filledQuantity:'1.25'
+ });
+ const mismatch=createPaperBroker({env,transport:{send:async req=>{
+  assert.equal(req.url,'/v2/account');
+  return {status:200,body:{...account,id}};
+ }}});
+ await assert.rejects(mismatch.lookup(clientId),/verification failed/);
+});
+
+test('cancel acknowledges a pending request and recognizes a fill that wins the race',async()=>{
+ let orderStatus='new';
+ let deletes=0;
+ const broker=createPaperBroker({env,transport:{async send(req){
+  if (req.url==='/v2/account') return {status:200,body:account};
+  if (req.method==='DELETE') {
+   assert.equal(req.url,'/v2/orders/'+id);
+   deletes++;
+   orderStatus=deletes===1?'pending_cancel':'filled';
+   return {status:deletes===1?204:422};
+  }
+  return {status:200,body:{...raw,status:orderStatus,filled_qty:orderStatus==='filled'?'2':'0'}};
+ }}});
+ assert.equal((await broker.cancel(clientId)).status,'requested');
+ assert.equal((await broker.cancel(clientId)).status,'requested');
+ assert.equal(deletes,1);
+ orderStatus='new';
+ const result=await broker.cancel(clientId);
+ assert.equal(result.status,'observed');
+ assert.equal(result.order.status,'filled');
+ assert.equal(deletes,2);
+});
