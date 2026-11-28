@@ -54,3 +54,6 @@ test('tenant access, grant isolation, revoked verifier and scoped results',{skip
  assert.equal(await access(req(),'research.read',{db,env,verify:verifyOther}),null);
  }finally{await db.close()}
 });
+
+import {auditOperation} from '../lib/operations.mjs';
+test('persistent audit events reject mutation',{skip:!process.env.TEST_DATABASE_URL},async()=>{const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));try{await migrateLab(db);const requestId=crypto.randomUUID();await auditOperation({db,subject:{id:'ci',tenantId:'ci'},action:'batch.run',outcome:'success',requestId});const r=await db.query("SELECT id,metadata FROM accelerate_audit_events WHERE metadata->>'requestId'=$1",[requestId]);assert.equal(r.rows.length,1);await assert.rejects(db.query('UPDATE accelerate_audit_events SET outcome=$1 WHERE id=$2',['failure',r.rows[0].id]),/append-only/);await assert.rejects(db.query('DELETE FROM accelerate_audit_events WHERE id=$1',[r.rows[0].id]),/append-only/);await assert.rejects(db.query('TRUNCATE accelerate_audit_events'),/append-only/)}finally{await db.close()}});
