@@ -5,6 +5,7 @@ import {strategySpecs} from '../../lib/strategy-specs.mjs';
 const fmt=value=>value==null?'N/A':value.toFixed(2);
 
 export default function PortfolioClient({offline}){
+ const [seed,setSeed]=useState(42);
  const [dataset,setDataset]=useState(null);
  const [importing,setImporting]=useState(offline);
  const [spread,setSpread]=useState(0),[commission,setCommission]=useState(0),[volume,setVolume]=useState('');
@@ -29,7 +30,7 @@ export default function PortfolioClient({offline}){
   setResult(null);
   const body={
    ...(importing?{dataset}:{symbols:symbols.split(',').map(s=>s.trim()).filter(Boolean),start,end,benchmarkSymbol:'SPY'}),
-   strategies:[strategy],capital:100000,costBps:10,maxPositions,validate,
+   strategies:[strategy],capital:100000,costBps:10,maxPositions,validate,seed,
    execution:{spreadBps:spread,commission,participation:volume===''?null:Number(volume)/100}
   };
   try{
@@ -62,40 +63,52 @@ export default function PortfolioClient({offline}){
     <label>Maximum positions<input type="number" min="1" max="8" value={maxPositions} onChange={event=>setMaxPositions(+event.target.value)}/></label>
     <label>Full spread (bps)<input type="number" min="0" max="200" value={spread} onChange={event=>setSpread(+event.target.value)}/></label>
     <label>Commission per fill ($)<input type="number" min="0" max="100" step="0.01" value={commission} onChange={event=>setCommission(+event.target.value)}/></label>
+    <label>Control seed<input type="number" min="1" max="4294967295" step="1" value={seed} onChange={event=>setSeed(+event.target.value)}/></label>
     <label>Previous-session volume cap (%)<input type="number" min="0.01" max="100" step="0.01" value={volume} onChange={event=>setVolume(event.target.value)}/></label>
    </div>
    <label style={{display:'flex',alignItems:'center',gap:8}}><input style={{width:'auto',margin:0}} type="checkbox" checked={validate} onChange={event=>setValidate(event.target.checked)}/>Fixed-rule chronological validation (at least 441 sessions)</label>
    <p><button disabled={busy||(importing&&!dataset)} onClick={run}>{busy?'Running…':'Simulate portfolio'}</button></p>
    {error&&<p role="alert">{error}</p>}
   </section>
-  {result&&<PortfolioResult result={result}/>}
+  {result?.results.length>0&&<PortfolioResult result={result}/>}
+  {result?.experiment&&<Experiment result={result}/>}
  </main>;
 }
 
 function PortfolioResult({result}){
- const {run,metrics,validation,orderCount}=result.results[0];
- const values=run.equity.map(point=>point.value),min=Math.min(...values),max=Math.max(...values);
- const points=values.map((value,index)=>[index/Math.max(1,values.length-1)*780,190-(value-min)/(max-min||1)*170].join(',')).join(' ');
+ const shown=result.results.find(item=>item.strategy===result.experiment?.selected)??result.results[0];
+ const {run,metrics,orderCount,tradeCount,controls}=shown;
+ const series=[{label:'Strategy',equity:run.equity},...controls.filter(control=>control.equity.length)];
+ const values=series.flatMap(item=>item.equity.map(point=>point.value));
+ const low=Math.min(...values),high=Math.max(...values);
+ const line=(points,key,min,max)=>points.map((p,i)=>[i/Math.max(1,points.length-1)*780,190-(p[key]-min)/(max-min||1)*170].join(',')).join(' ');
+ const colors=['#70b9a5','#d2a868','#9a9ddc','#b6c8ce','#db86a0'];
  return <>
   <div className="metrics">{[['Return %',metrics.returnPct],['Sharpe',metrics.sharpe],['Drawdown %',metrics.maxDrawdownPct],['Ending cash',run.cash]].map(([key,value])=>
    <section className="panel" key={key}><small>{key}</small><h2>{fmt(value)}</h2></section>
   )}</div>
   <section className="panel">
-   <h2>Portfolio equity</h2>
+   <h2>{result.experiment?'First validation window':'Portfolio equity'}</h2>
    <p className="muted">{result.source.source}{result.source.calendar&&<> · {result.source.calendar} · Dataset as of {result.source.asOf.slice(0,10)}</>}</p>
-   <svg viewBox="0 0 800 210" role="img" aria-label="Simulated portfolio equity"><polyline points={points} transform="translate(10 0)" fill="none" stroke="#70b9a5" strokeWidth="2.5"/></svg>
-   <p>{orderCount} next-open attempts · {run.trades.length} fills · {run.openPositions.length} open positions</p>
+   <svg viewBox="0 0 800 210" role="img" aria-label="Simulated portfolio equity"><g transform="translate(10 0)">{series.map((item,i)=><polyline key={item.label} points={line(item.equity,'value',low,high)} fill="none" stroke={colors[i]} strokeWidth="2"/>)}</g></svg>
+   <p>{orderCount} next-open attempts · {tradeCount} fills · {run.openPositions.length} open positions</p>
    <p>Ending exposure {(run.equity.at(-1).exposure*100).toFixed(1)}% · {run.costBps} bps slippage · {run.execution.spreadBps} bps spread · {fmt(run.execution.commission)} commission</p>
    {result.id&&<a href={'/api/batches?id='+result.id} download>Export saved run</a>}
   </section>
-  {validation&&<section className="panel">
-   <h2>Chronological validation</h2><p>{validation.policy}</p>
-   <table><thead><tr><th>Window</th><th>Return %</th><th>Sharpe</th></tr></thead><tbody>
-    {[...validation.validation,validation.holdout].map((v,i)=><tr key={i}><td>{i===validation.validation.length?'Holdout':'Validation '+(i+1)}</td><td>{fmt(v.metrics.returnPct)}</td><td>{fmt(v.metrics.sharpe)}</td></tr>)}
-   </tbody></table>
-  </section>}
   <section className="panel">
-   <h2>Trade journal</h2><div className="scroll"><table>
+   <h2>Exposure and benchmark controls</h2>
+   <p>{series.map((item,i)=><span key={item.label} style={{color:colors[i],marginRight:14}}>{item.label}</span>)}</p>
+   <svg viewBox="0 0 800 210" role="img" aria-label="Invested fraction from zero to one hundred percent">
+    <g transform="translate(10 0)">{series.map((item,i)=><polyline key={item.label} points={line(item.equity,'exposure',0,1)} fill="none" stroke={colors[i]} strokeWidth="2"/>)}</g>
+   </svg>
+   <p>Strategy average exposure {fmt(metrics.averageExposurePct)}% · Commission paid {fmt(metrics.commission)} · Turnover {fmt(metrics.turnoverPct)}%</p>
+   <p>CAGR {fmt(metrics.cagrPct)}% · Sortino {fmt(metrics.sortino)} · Profit factor {fmt(metrics.profitFactor)} · Expectancy {fmt(metrics.expectancy)} · Alpha {fmt(metrics.alphaPct)}% · Beta {fmt(metrics.beta)}</p>
+   <div className="scroll"><table><thead><tr><th>Control</th><th>Return %</th><th>Strategy excess %</th><th>Average exposure %</th><th>Commission</th></tr></thead><tbody>
+    {controls.map(control=><tr key={control.id}><td>{control.label} · {control.basis}<br/><small>{control.reason??control.assumption}</small></td><td>{fmt(control.returnPct)}</td><td>{fmt(control.excessPct)}</td><td>{fmt(control.averageExposurePct)}</td><td>{fmt(control.commission)}</td></tr>)}
+   </tbody></table></div>
+  </section>
+  <section className="panel">
+   <h2>Trade journal</h2>{tradeCount>run.trades.length&&<p>Showing the latest {run.trades.length} of {tradeCount} fills.</p>}<div className="scroll"><table>
     <thead><tr>{['Date','Symbol','Side','Shares','Price','Cash'].map(key=><th key={key}>{key}</th>)}</tr></thead>
     <tbody>{run.trades.map((t,i)=><tr key={i}><td>{t.date}</td><td>{t.symbol}</td><td>{t.side}</td><td>{t.shares}</td><td>{fmt(t.price)}</td><td>{fmt(t.cash)}</td></tr>)}</tbody>
    </table></div>
@@ -104,4 +117,20 @@ function PortfolioResult({result}){
    <h2>Corporate actions</h2>{run.corporateActions.map(a=><p key={a.securityId+':'+a.actionId+':'+a.type}>{a.date} · {a.securityId} · {a.type} · {a.amount??a.before+' → '+a.after}</p>)}
   </section>}
  </>;
+}
+
+function Experiment({result}){
+ const report=result.experiment;
+ return <section className="panel">
+  <h2>Validation experiment</h2>
+  <p>{report.status} · Seed {report.spec.seed} · {report.selected?report.selected+' selected by validation return':'No strategy qualified'}</p>
+  <p className="muted">Flat starts for each window. The published holdout is the selected baseline only. Stress scenarios use validation windows.</p>
+  {report.holdout&&<p>Holdout {report.holdout.strategy} · {fmt(report.holdout.metrics.returnPct)}% net return · {fmt(report.holdout.metrics.excessReturnPct)}% excess</p>}
+  <div className="scroll"><table><thead><tr><th>Strategy or scenario</th><th>Mean validation return %</th><th>Change from baseline</th></tr></thead><tbody>
+   {report.candidates.map(item=><tr key={item.strategy}><td>{item.strategy}</td><td>{fmt(item.score)}</td><td>—</td></tr>)}
+   {report.sensitivity.map(item=><tr key={item.arm}><td>{item.arm==='spread-stress'?'Wider spread':'Smaller allocation'}</td><td>{fmt(item.returnPct)}</td><td>{fmt(item.differencePct)}</td></tr>)}
+  </tbody></table></div>
+  {report.failures.map((failure,index)=><p key={index}>{failure.stage} · {failure.strategy??'Experiment'} · {failure.reason==='INSUFFICIENT_SESSIONS'?'Insufficient sessions':'Simulation failed'}</p>)}
+  {result.id&&<a href={'/api/batches?id='+result.id} download>Export experiment</a>}
+ </section>;
 }
