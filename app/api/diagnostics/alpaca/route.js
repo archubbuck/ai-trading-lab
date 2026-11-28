@@ -16,7 +16,7 @@ export async function GET(req){
  if(!data.datasetId||data.datasetId!==cached.datasetId||!cached.cacheHit)throw Error('Dataset persistence verification failed');
  return Response.json({source:data.source,feed:data.feed,adjustment:data.adjustment,observations:data.bars.length,datasetId:data.datasetId,initialCacheHit:data.cacheHit,repeatCacheHit:cached.cacheHit},{headers});
  }catch(e){
- const known=['Alpaca credentials are not configured on the server.','Alpaca credentials or market data permission rejected.','Alpaca rate limit reached; retry later.','Market data request limit reached. Retry later.','Market data transport failed.','Dataset persistence verification failed','Database unavailable'];
+ const known=['Alpaca credentials are not configured on the server.','Alpaca credentials or market data permission rejected.','Alpaca credentials unavailable','Alpaca calendar permission rejected.','Exchange calendar unavailable','Alpaca rate limit reached; retry later.','Market data request limit reached. Retry later.','Market data request limit reached','Market data transport failed.','Historical IEX coverage differs from the exchange calendar.','Dataset persistence verification failed','Database unavailable'];
  return Response.json({error:known.includes(e?.message)?e.message:'Market data or persistence check failed'},{status:503,headers});
  }
 }

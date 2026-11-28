@@ -1,20 +1,20 @@
 # AI Trading Lab
 
-Initial local-only research and historical paper-simulation MVP built against the consolidated Accelerate SDK. No live brokerage integration, real funds, credentials, cloud resources  are included.
+AI Trading Lab supports US equity research, historical backtesting and internal paper simulation using the consolidated Accelerate SDK.
 
 ## Start
 
-Node 24 recommended (Node 22+ required). Install the pinned Accelerate npm packages and the Next.js application dependencies. Do not expose this demo on the internet: its identity is intentionally fixed and is not real authentication.
+Use Node 24 for parity with CI. The local demo uses deterministic fixtures and an offline identity.
 
 ```sh
-npm install
+npm ci
 npm test
 npm run test:sdk
 cp .env.example .env.local
 npm run dev -- --hostname 127.0.0.1
 ```
 
-Open http://localhost:3000. Run `npm run build` to verify production compilation; deployment is not enabled. Keep `LAB_LOCAL_DEMO` unset in public environments; hosted demo access requires Vercel Authentication on all deployments.
+Open http://localhost:3000. Run `npm run build` to verify production compilation. The hosted app uses Clerk sign-in and tenant grants. Keep Vercel Authentication enabled until hosted sign-in is verified.
 
 ## Available features
 
@@ -34,7 +34,7 @@ Use consistent split/dividend-adjustment conventions for open and close. The upl
 
 ## SDK integration
 
-Pinned versions are from the upstream `packages/sdk/README.md` inspected at implementation time. They are not independently confirmed to be published. Imports use consolidated family subpaths only.
+The lockfile pins the published Accelerate and application dependencies. Imports use consolidated family subpaths.
 
 | Capability | Current integration |
 | --- | --- |
@@ -46,11 +46,10 @@ Pinned versions are from the upstream `packages/sdk/README.md` inspected at impl
 | `@accelerate/sdk` | Catalog dependency for future discovery |
 | `@accelerate/data`, `@accelerate/messaging`, `@accelerate/ai` | Pinned for subsequent work; not yet used by runtime |
 
-Domain tests use a deliberately independent integer-cent adapter; the SDK integration test imports the real published packages, never substitutes a mock package. The local environment could not resolve registry.npmjs.org, so installation, SDK test and Next.js build have not been verified. CI is configured to run those steps on GitHub once committed.
+Domain tests use an independent integer-cent adapter. CI uses `npm ci`, tests the published SDK and a real PostgreSQL instance, and builds the production application.
 
 ## Remaining implementation (not implemented)
 
-1. Verify published SDK artifacts, run scaffolding/agent tooling, add lockfile and CI release gate. Adopt Nx TypeScript workspace if needed as domain modules expand.
 2. Add real authentication/OIDC, contextual authorization, service identities and hosted tenant isolation. Never use the demo role on a hosted service.
 3. Neon persistence and migration orchestration using `@accelerate/data/postgres`, `@accelerate/data/migrations/postgres`; journal using `@accelerate/data/ledger/postgres`, time-series storage, provenance and experiments.
 4. Durable research ingestion and scheduling using `@accelerate/messaging/workflows/postgres`, jobs, outbox, events, scheduler. Integrate `@accelerate/data/document-ingestion`, search, and provenance; validate current API signatures before coding.
@@ -63,8 +62,15 @@ Domain tests use a deliberately independent integer-cent adapter; the SDK integr
 
 Set `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` server-side (Vercel sensitive variables or untracked local .env.local). Never commit credentials. The adapter uses `@accelerate/http/client`, `/resilience`, and `/rate-limit` with `/rate-limit/memory`. It fetches historical daily stock/ETF bars from the fixed Alpaca data host, using IEX and split adjustment only. Dividend returns are excluded. Requests cover the selected date range including the 200-session warmup; today is excluded. The adapter validates and aligns stock and benchmark dates strictly, fails rather than silently filling gaps, and never falls back to synthetic data on an Alpaca error. Pagination and response sizes are bounded. Rate limiting is per process; distributed rate limiting and durable historical storage remain future work. Paper trading endpoint configuration is reserved for future use; no orders are submitted. Provider attribution is returned with each result. Actual API entitlement, data quality and credentials must be verified in the hosted environment.
 
-## Database foundation (v0.3.0)
-Neon runtime uses DATABASE_URL and explicit migration CLI uses DATABASE_URL_UNPOOLED. Run `npm run db:migrate -- --dry-run` then `npm run db:migrate` against the intended environment before enabling persistent requests. Never run migrations in the build or request lifecycle. The SDK manages migration checksums, locks, quota persistence, time-series batches and provenance. Alpaca dataset snapshots are content-addressed, stored with OHLCV and source metadata, and reused for identical queries for 24 hours. Snapshot identity is immutable; retrieval freshness is tracked separately. Split corrections may produce new dataset versions. Time-series indexes are derived from snapshots; no synthetic fallback on database failure. Offline mode without DATABASE_URL retains memory quota and fixtures. Non-production must use a separate database branch before persistent data is enabled. No authenticated tenant isolation yet; protected demo only.
+## PostgreSQL and migrations
+
+Set production `DATABASE_URL` to the pooled Neon connection for the restricted `lab_runtime` role. Apply `scripts/runtime-grants.sql` as the migration owner after creating the role. The runtime role reads the migration journal and appends audit events. Apply additional runtime grants when a migration adds tables that the application uses.
+
+Supply the direct `DATABASE_URL_UNPOOLED` connection for the migration owner from an operator environment. Run `npm run db:migrate -- --dry-run`, `npm run db:migrate`, then repeat the dry run to verify an empty plan. Preview persistence stays disabled and production connection variables belong only in their intended environment.
+
+Accelerate manages the migration lock and checksums. Issue #3 recorded a repair to the original `lab-paper-books/1` and `lab-paper-fills/1` checksums after verifying the production schema against a clean SDK replay. The append-only event `migration-checksum-repair-issue-3` records both original checksums, their replacements and the source commit.
+
+Historical IEX snapshots are content-addressed with split-adjusted OHLCV and source metadata. Hosted historical requests check coverage against the exchange calendar, including sessions absent from both the stock and benchmark. Identical queries reuse snapshots for 24 hours. Split corrections can produce new versions. Offline development retains deterministic fixtures.
 
 ## Durable research (v0.6.0)
 Apply the workflow migration before using /research-jobs. The Accelerate durable runner checkpoints one asset per activity, stores content-addressed results and resumes after expiry. The protected demo UI can advance jobs manually. The authenticated cron endpoint is implemented but scheduling and CRON_SECRET are not configured; enable LAB_RESEARCH_CRON_ENABLED only after verifying isolation and provider quotas. No always-running worker is required. All jobs currently share the protected demo identity; production tenant isolation remains pending. No trading orders are supported.
@@ -76,4 +82,4 @@ The production cron runs daily at 03:00 UTC (Vercel Hobby-compatible cadence). C
 Use the Vercel Marketplace Clerk integration or standard Clerk keys. The application accepts NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KEY and AUTHENTICATION_CLERK_SECRET_KEY. Configure LAB_APP_URL to the canonical HTTPS origin. Clerk verifies user and live session status, and Accelerate enforces database-backed tenant permissions. Sign in at /sign-in. An operator must provision the exact Clerk user ID (user_...) in accelerate_identities, exactly one active lab_memberships row, and a scoped role grant. Never provision by email alone or grant access automatically. Preview API access remains denied until isolated storage is available. Existing OIDC schema definitions are retained for migration compatibility, but custom login/callback/session issuance is disabled. Local demo is offline only. Production must remain protected by Vercel Authentication until real sign-in is verified. The unit and PostgreSQL suites inject a verified identity boundary; actual Clerk session verification must also be smoke-tested with the configured service.
 
 ## Operational diagnostics
-Authenticated `/api/health` reports sanitized database, migration and provider-configuration health. Research mutations emit server-generated correlation IDs, elapsed time and append-only Accelerate audit events. No raw headers, credentials or payloads are included. Audit triggers reject UPDATE, DELETE and TRUNCATE (database owners retain administrative DDL capability). Audit storage failures return 503; a simulation may already have persisted, so inspect results before retrying. Paper execution and AI inference are disabled; cron is production-only and explicitly enabled. No external metrics collector is configured.
+Authenticated `/api/health` reports sanitized database, migration and provider-configuration health. Research operations emit correlation IDs, elapsed time, and append-only Accelerate audit events. The SDK emits a counter, duration histogram and spans through OpenTelemetry when a provider is registered. Audit triggers reject UPDATE, DELETE and TRUNCATE. Audit storage failures return 503. Inspect persisted results before retrying. The market and research cron flags default to disabled and require production. External paper brokerage and AI inference remain disabled.
