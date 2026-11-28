@@ -91,3 +91,13 @@ Saved run history is tenant-scoped. Use the status filter and pagination in Batc
 Internal paper proposals and executions both require fresh server-side quotes, a reconciled book, an open exchange session and a current risk baseline. Execution also requires independent approval. A risk administrator can halt the book and reverse the latest active fill using a reason. The correction appends an offsetting journal entry, preserves the original receipt and restores positions and cash in the same transaction.
 
 The production market cron syncs up to two watchlist symbols per invocation. If coverage is incomplete, the worker keeps the existing checkpoint, logs a sanitized failure code, and retries that range on a later run.
+
+### Portfolio equity and audit history
+
+Risk administrators can record a valuation during a trusted exchange session. Each append-only sample stores current ledger cash, market value and quote timestamps for the holdings, and a SPY midpoint when available. The dashboard labels stale snapshots and changes in holdings since the last sample. The SPY comparison uses matched samples and excludes dividends. Valuation history begins with the first recorded mark and has no fabricated backfill. The journal filter also scopes the downloaded activity. Apply the valuation migration and rerun the runtime grants before deploying this dashboard.
+
+### SDK boundaries and offline mode
+
+Run `npm run check:architecture` to validate pinned family imports against the published SDK catalog and package exports. The gate also restricts the pure strategy, accounting, and risk modules to imports from other pure modules. Pass pricing and accounting dependencies at the call boundary. The catalog identifies installed entry points. Project discovery and scoped feature-flag edits are available through Accelerate's source checkout under `tools/operations`. The published SDK does not install that agent CLI.
+
+Start with `LAB_LOCAL_DEMO=1 npm run dev` for local deterministic fixtures and uploaded datasets. The homepage defaults to the fixture and omits provider-backed actions in this mode. The server denies Alpaca requests from the offline identity. Unset the flag for normal signed-in operation.

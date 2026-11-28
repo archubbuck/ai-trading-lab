@@ -245,3 +245,34 @@ test('market worker retries gaps, advances both watched symbols and never duplic
   }finally{await db.close()}
  }
 });
+
+import {portfolioValuations,quoteSnapshotStatus} from '../lib/paper-insights.mjs';
+test('persisted paper valuations isolate tenants and mark stale or changed holdings',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+  await migrateLab(db);
+  const tenantId='equity-'+crypto.randomUUID();
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  await db.query("INSERT INTO lab_market_sessions(session_date,open_at,close_at,source) VALUES('2024-07-03','2024-07-03T13:30:00Z','2024-07-03T17:00:00Z','CI fixture') ON CONFLICT DO NOTHING");
+  const book=await createPaperBook(db,{tenantId,name:'Equity fixture',capital:'10000.00',now:new Date('2024-07-03T14:00:00Z')});
+  const scope={tenantId,bookId:book.id};
+  await setPaperHalt(db,{...scope,actorId:'operator',halted:false,reason:'Fixture'});
+  await recordSimulatedFill(db,{...scope,fill:{id:'sample',symbol:'AAPL',side:'buy',shares:10,price:'100.00',effectiveAt:'2024-07-03T14:10:00.000Z'}});
+  const now=new Date('2024-07-03T15:00:00Z');
+  const quotes={AAPL:{price:'110.00',at:now.toISOString()},SPY:{price:'450.00',at:now.toISOString()}};
+  const options={...scope,now,clock:()=>now,loadQuotes:async()=>quotes};
+  assert.equal((await markPaperBook(db,options)).equity,'10100.00');
+  assert.equal((await markPaperBook(db,options)).reason,'DUPLICATE_VALUATION');
+  const rows=await portfolioValuations(db,scope);
+  assert.equal(rows.length,1);
+  const [point]=rows;
+  assert.equal(point.cash_minor,'900000');
+  assert.equal(point.benchmark_minor,'45000');
+  assert.deepEqual(point.positions,[{symbol:'AAPL',shares:'10',valueMinor:'110000',quoteAt:now.toISOString()}]);
+  assert.equal(quoteSnapshotStatus(point,'900000',[{symbol:'AAPL',shares:'10'}],now),'current');
+  assert.equal(quoteSnapshotStatus(point,'900000',[{symbol:'AAPL',shares:'10'}],new Date('2024-07-03T15:02:00Z')),'stale');
+  assert.equal(quoteSnapshotStatus(point,'900000',[{symbol:'AAPL',shares:'11'}],now),'holdings-changed');
+  assert.deepEqual(await portfolioValuations(db,{...scope,tenantId:'another-tenant'}),[]);
+  await assert.rejects(db.query('UPDATE lab_paper_valuations SET cash_minor=1 WHERE book_id=$1',[book.id]),error=>error.cause?.code==='P0001');
+ }finally{await db.close()}
+});
