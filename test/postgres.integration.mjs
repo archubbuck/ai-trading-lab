@@ -518,3 +518,65 @@ test('permitted source imports deduplicate concurrently and retain versions and 
   await Promise.all([db.close(),secondPool.close()]);
  }
 });
+
+import { createPostgresUsageBudgetStore } from '@accelerate/ai/usage/postgres';
+import { budgetedDraftGateway, draftBudgetScope, generateResearchDraft, monthlyDraftBudgetId } from '../lib/research-ai.mjs';
+
+test('concurrent research budget reservations fail closed and repair attempts are billed independently',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const store=createPostgresUsageBudgetStore(db);
+ const price={provider:'fixture',model:'fixture',version:'1',inputMicrosPerMillion:1000000n,outputMicrosPerMillion:1000000n};
+ const subject={tenantId:'ai-'+crypto.randomUUID(),id:'reviewer'};
+ const prefix=subject.tenantId;
+ const request={model:'research-draft',messages:[{role:'system',content:'fixture'}],maxOutputTokens:512};
+ let enter;
+ let release;
+ const called=new Promise(resolve=>{enter=resolve});
+ const hold=new Promise(resolve=>{release=resolve});
+ let calls=0;
+ const now=()=>new Date('2041-01-02T00:00:00Z');
+ const attempt=(backend,id,provider,current=now)=>budgetedDraftGateway({provider,store:backend,price,runId:prefix+id,now:current}).generate(request);
+ const define=(month,limitMicros)=>store.defineBudget({id:monthlyDraftBudgetId(new Date(`2041-${month}-01`)),scope:draftBudgetScope,startsAt:new Date(`2041-${month}-01`),endsAt:new Date(`2041-0${Number(month)+1}-01`),limitMicros});
+ try{
+  await migrateLab(db);
+  const provider={async generate(){calls++;enter();await hold;return {content:'{}',usage:{inputTokens:100,outputTokens:20}}}};
+  await assert.rejects(attempt(store,'unconfigured',provider),{code:'BUDGET_EXHAUSTED'});
+  assert.equal(calls,0);
+  const capacity=BigInt(1024+Buffer.byteLength(JSON.stringify(request.messages)));
+  await define('01',capacity);
+  const first=attempt(store,'first',provider);
+  await called;
+  try{
+   await assert.rejects(attempt(createPostgresUsageBudgetStore(other),'competing',provider),{code:'BUDGET_EXHAUSTED'});
+   assert.equal(calls,1);
+  }finally{release();await first}
+  assert.equal((await store.report(monthlyDraftBudgetId(now()))).spentMicros,120n);
+  await assert.rejects(attempt(store,'first',provider),{code:'DUPLICATE_RESERVATION'});
+
+  await define('02',50000n);
+  const secondMonth=()=>new Date('2041-02-02T00:00:00Z');
+  const failed={async generate(){throw Error('uncertain transport')}};
+  await assert.rejects(attempt(store,'uncertain',failed,secondMonth),/uncertain transport/);
+  assert.equal((await store.report(monthlyDraftBudgetId(secondMonth()))).heldMicros,capacity);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1)',[subject.tenantId]);
+  const source=await importResearchSource(db,subject,{title:'Fixture',category:'academic',url:'https://example.com/data',text:'Overnight volatility declined after earnings.',permitted:true});
+  let generations=0;
+  const generationProvider={async generate(req){
+   assert.equal(req.tools,undefined);
+   generations++;
+   return {content:generations===1?'invalid':JSON.stringify({status:'candidate',hypothesis:'Volatility is lower after earnings.',quote:'volatility declined'}),usage:{inputTokens:50,outputTokens:10}};
+  }};
+  const input={id:source.id,passageIndex:0};
+  const deps={config:{price},clock:secondMonth,provider:generationProvider};
+  const result=await generateResearchDraft(db,subject,input,deps);
+  assert.equal(result.attemptCount,2);
+  assert.equal(result.reportedCostMicros,'120');
+  assert.equal(result.citation.quote,'volatility declined');
+  assert.deepEqual(await generateResearchDraft(other,subject,input,deps),result);
+  assert.equal(generations,2);
+  assert.equal((await store.report(monthlyDraftBudgetId(secondMonth()))).spentMicros,120n);
+ }finally{
+  await Promise.all([db.close(),other.close()]);
+ }
+});
