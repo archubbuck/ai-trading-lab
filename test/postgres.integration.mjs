@@ -2,19 +2,47 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {createPostgresDatabase} from '@accelerate/data/postgres';
-import {migrateLab} from '../lib/migrations.mjs';
+import {manifest,migrateLab,migrationStatus} from '../lib/migrations.mjs';
 import {historicalDataset} from '../lib/datasets.mjs';
+import {coverage,exchangeCalendar} from '../lib/exchange-calendar.mjs';
 import {createRateLimiter} from '@accelerate/http/rate-limit';
 import {createPostgresQuotaStore} from '@accelerate/http/rate-limit/postgres';
 test('PostgreSQL migration, cache and shared quota integration',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
  try{
   await migrateLab(db);assert.deepEqual(await migrateLab(db),[]);
-  const q={symbol:'TEST',benchmark:'SPY',start:'2023-01-01',end:'2024-01-01'};
+  assert.deepEqual(await migrateLab(db,{dryRun:true}),[]);
+  assert.deepEqual(await migrationStatus(db),{applied:manifest.length,pending:[],healthy:true});
+  await assert.rejects(db.transaction(async tx=>{
+   await tx.query("UPDATE accelerate_migrations SET checksum='invalid' WHERE id='lab-tenant-access/1'");
+   await migrationStatus(tx);
+  }),error=>/Changed migration: lab-tenant-access\/1/.test(error.message??'')||/Changed migration: lab-tenant-access\/1/.test(error.cause?.message??''));
+  assert.equal((await migrationStatus(db)).healthy,true);
+  const q={symbol:'T'+crypto.randomUUID().slice(0,8).toUpperCase(),benchmark:'SPY',start:'2023-01-01',end:'2024-01-01'};
   const bars=Array.from({length:202},(_,i)=>({date:new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10),open:100,high:102,low:99,close:101,volume:1000}));
-  const load=async()=>({source:'Alpaca',symbol:'TEST',benchmarkSymbol:'SPY',requestedStart:q.start,requestedEnd:q.end,feed:'iex',adjustment:'split',bars,benchmark:bars});
+  const load=async()=>({source:'Alpaca',symbol:q.symbol,benchmarkSymbol:'SPY',requestedStart:q.start,requestedEnd:q.end,feed:'iex',adjustment:'split',bars,benchmark:bars});
   const a=await historicalDataset(db,q,load);const b=await historicalDataset(db,q,()=>{throw Error('Cache miss')});assert.equal(a.datasetId,b.datasetId);assert.equal(b.cacheHit,true);
+  assert.deepEqual(b.bars,a.bars);
+  assert.deepEqual(b.benchmark,a.benchmark);
+  assert.equal(b.feed,'iex');
+  assert.equal(b.adjustment,'split');
+  const provenance=(await db.query('SELECT body FROM accelerate_provenance_artifacts WHERE scope=$1 AND artifact_id=$2 AND version=$3',['market-data','alpaca-dataset',a.datasetId])).rows[0].body;
+  assert.equal(provenance.sha256,a.datasetId);
+  assert.deepEqual(provenance.metadata,{feed:'iex',adjustment:'split',symbol:q.symbol,benchmark:q.benchmark,start:q.start,end:q.end});
+  const observations=(await db.query('SELECT count(*)::int AS count FROM accelerate_observations WHERE scope=$1 AND series_id=$2',['market-data','iex:split:'+q.symbol+':'+a.datasetId])).rows[0].count;
+  assert.equal(observations,bars.length);
+  const refresh=new Date(Date.now()+2*86400000);
+  const same=await historicalDataset(db,q,load,refresh);
+  assert.equal(same.datasetId,a.datasetId);
+  assert.equal(same.cacheHit,false);
+  const count=(await db.query('SELECT count(*)::int AS count FROM lab_datasets WHERE id=$1',[a.datasetId])).rows[0].count;
+  assert.equal(count,1);
   const limiter=createRateLimiter(createPostgresQuotaStore(db));const demand={partition:'test:'+crypto.randomUUID(),rules:[{scope:'test',algorithm:'sliding-window',limit:2,periodMs:60000}]};const r=await Promise.all(Array.from({length:5},()=>limiter.consume(demand)));assert.equal(r.filter(x=>x.allowed).length,2);
+  const expected=['2024-07-02','2024-07-03','2024-07-05'];
+  const sessions=await exchangeCalendar(db,'2024-07-02','2024-07-05',async()=>expected.map(date=>({date,open:'09:30',close:date==='2024-07-03'?'13:00':'16:00'})));
+  assert.deepEqual(sessions.map(s=>s.date),expected);
+  assert.deepEqual(coverage([{date:expected[0]},{date:expected[2]}],sessions).missing,[expected[1]]);
+  assert.deepEqual(await exchangeCalendar(db,'2024-07-02','2024-07-05',async()=>assert.fail('Expected calendar cache hit')),sessions);
  }finally{await db.close()}
 });
 
@@ -107,12 +135,9 @@ test('independent database pools share provider quota, deduplicate datasets and 
  const b=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
  try{
  await migrateLab(a);const tag=crypto.randomUUID(),provider='ci-'+tag;
- const query={symbol:'TEST',benchmark:'SPY',start:'2022-01-01',end:'2023-01-01'};
- // Isolate this cache key from every other test via distinct dates.
- query.start=new Date(Date.UTC(1900,0,1)+0*86400000).toISOString().slice(0,10);
- query.end=new Date(Date.parse(query.start)+365*86400000).toISOString().slice(0,10);
+ const query={symbol:'T'+tag.slice(0,8).toUpperCase(),benchmark:'SPY',start:'2022-01-01',end:'2023-01-01'};
  const bars=Array.from({length:202},(_,i)=>({date:new Date(Date.parse(query.start)+i*86400000).toISOString().slice(0,10),open:100,high:102,low:99,close:101,volume:1000}));
- let loads=0;const loader=async()=>{loads++;await new Promise(r=>setTimeout(r,100));return {symbol:'TEST',benchmarkSymbol:'SPY',requestedStart:query.start,requestedEnd:query.end,feed:'iex',adjustment:'split',bars,benchmark:bars}};
+ let loads=0;const loader=async()=>{loads++;await new Promise(r=>setTimeout(r,100));return {symbol:query.symbol,benchmarkSymbol:query.benchmark,requestedStart:query.start,requestedEnd:query.end,feed:'iex',adjustment:'split',bars,benchmark:bars}};
  const results=await Promise.all([historicalDataset(a,query,loader),historicalDataset(b,query,loader)]);
  assert.equal(loads,1);assert.equal(results[0].datasetId,results[1].datasetId);
  const demand={partition:provider,rules:[{scope:'test',algorithm:'sliding-window',limit:2,periodMs:60000}]};

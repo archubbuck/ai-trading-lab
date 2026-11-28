@@ -16,19 +16,21 @@
     "test:postgres": "node --test test/postgres.integration.mjs"
   },
   "dependencies": {
-    "next": "^15.5.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "@accelerate/sdk": "0.2.0",
-    "@accelerate/core": "0.2.0",
-    "@accelerate/identity": "0.5.8",
-    "@accelerate/observability": "0.1.0",
-    "@accelerate/testing": "0.1.10",
-    "@accelerate/data": "0.8.0",
-    "@accelerate/messaging": "0.3.0",
     "@accelerate/ai": "0.4.9",
+    "@accelerate/config": "0.1.0",
+    "@accelerate/core": "0.2.0",
+    "@accelerate/data": "0.8.0",
     "@accelerate/http": "0.3.8",
+    "@accelerate/identity": "0.5.8",
+    "@accelerate/messaging": "0.3.0",
+    "@accelerate/observability": "0.1.0",
+    "@accelerate/sdk": "0.2.0",
+    "@accelerate/testing": "0.1.10",
+    "@clerk/nextjs": "^6.0.0",
+    "@opentelemetry/api": "1.9.0",
+    "next": "^15.5.0",
     "pg": "8.16.3",
-    "@clerk/nextjs": "^6.0.0"
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
   }
 }

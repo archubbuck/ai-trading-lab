@@ -7,11 +7,8 @@ export async function GET(req){
  const subject=await access(req,'backtests.run');if(!subject||subject.local)return forbidden();
  try{
  const db=runtimeDb();if(!db)return Response.json({database:'not configured'},{status:503,headers});
- // Read migration history only; do not use migration runner against pooled runtime connections.
- const r=await db.query('SELECT id,checksum FROM accelerate_migrations ORDER BY id');
- const {manifest}=await import('../../../lib/migrations.mjs');
- const {planMigrations}=await import('@accelerate/data/migrations');
- const pending=await planMigrations(manifest,r.rows);
- return Response.json({database:'connected',applied:r.rows.length,pending:pending.map(m=>m.id),alpacaConfigured:Boolean(process.env.ALPACA_API_KEY_ID&&process.env.ALPACA_API_SECRET_KEY),feed:process.env.ALPACA_DATA_FEED??'iex'},{headers,status:pending.length?503:200});
+ const {migrationStatus}=await import('../../../lib/migrations.mjs');
+ const {applied,pending,healthy}=await migrationStatus(db);
+ return Response.json({database:'connected',migrations:healthy?'healthy':'unhealthy',applied,pending,alpacaConfigured:Boolean(process.env.ALPACA_API_KEY_ID&&process.env.ALPACA_API_SECRET_KEY),feed:process.env.ALPACA_DATA_FEED??'iex'},{headers,status:healthy?200:503});
  }catch{return Response.json({error:'Database or migration integrity check failed'},{status:503,headers})}
 }

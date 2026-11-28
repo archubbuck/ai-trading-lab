@@ -1,0 +1,48 @@
+-- Apply as the migration owner, after creating the restricted lab_runtime login.
+GRANT CONNECT ON DATABASE neondb TO lab_runtime;
+GRANT USAGE ON SCHEMA public TO lab_runtime;
+
+GRANT SELECT ON
+  public.accelerate_migrations,
+  public.accelerate_identities,
+  public.authorization_roles,
+  public.authorization_role_permissions,
+  public.authorization_scoped_assignments,
+  public.lab_memberships
+TO lab_runtime;
+
+GRANT SELECT, INSERT ON
+  public.accelerate_ledger_accounts,
+  public.accelerate_ledger_journals,
+  public.accelerate_ledger_lines,
+  public.accelerate_observations,
+  public.accelerate_workflow_history,
+  public.lab_backtest_batches,
+  public.lab_batch_access,
+  public.lab_paper_fills,
+  public.lab_paper_order_events,
+  public.lab_strategy_versions,
+  public.lab_strategy_review_events,
+  public.lab_workflow_access
+TO lab_runtime;
+
+-- Locked reads require UPDATE privilege, even when no row is modified.
+GRANT SELECT, INSERT, UPDATE ON
+  public.accelerate_ledger_books,
+  public.accelerate_time_series,
+  public.accelerate_workflows,
+  public.lab_daily_bars,
+  public.lab_datasets,
+  public.lab_market_calendar_ranges,
+  public.lab_market_sessions,
+  public.lab_paper_books,
+  public.lab_paper_orders,
+  public.lab_paper_positions,
+  public.lab_paper_risk_marks,
+  public.lab_provider_health,
+  public.lab_strategy_review
+TO lab_runtime;
+
+GRANT SELECT, UPDATE ON public.lab_market_watch TO lab_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.accelerate_quotas, public.lab_market_leases TO lab_runtime;
+GRANT INSERT ON public.accelerate_audit_events, public.lab_paper_halt_events, public.accelerate_provenance_artifacts TO lab_runtime;
