@@ -1,6 +1,8 @@
 import {operationalFlags,audited} from '../../../../lib/operations.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {runtimeDb} from '../../../../lib/db.mjs';
+import {draftDefinition,draftReviewPath} from '../../../../lib/draft-workflows.mjs';
+import {researchAiConfig} from '../../../../lib/research-ai.mjs';
 import {researchRunner,researchWorkflowNames,advanceResearchJob} from '../../../../lib/research-workflows.mjs';
 export const runtime='nodejs';
 export const maxDuration=60;
@@ -14,10 +16,11 @@ export async function GET(req){
   const jobs=(await db.query(`
    SELECT id FROM accelerate_workflows
    WHERE EXISTS (SELECT 1 FROM lab_workflow_access a WHERE a.workflow_id=accelerate_workflows.id)
-    AND id LIKE 'research-%' AND state->'plan'->>'name'=ANY($1::text[])
+    AND state->'plan'->>'name'=ANY($1::text[])
+    AND state->'steps'->($2::text)->>'phase' IS DISTINCT FROM 'approval'
     AND state->>'status' IN ('running','unwinding')
    ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2
-  `,[researchWorkflowNames])).rows;
+  `,[researchAiConfig()?[...researchWorkflowNames,draftDefinition.name]:researchWorkflowNames,draftReviewPath])).rows;
   const runner=researchRunner(db);
   const outcomes=await Promise.allSettled(jobs.map(j=>advanceResearchJob(runner,j.id)));
   return Response.json({inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length});
