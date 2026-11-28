@@ -20,3 +20,28 @@ test('leaderboards separate runs with different sessions even with the same date
  assert.equal(first.sessions,second.sessions);
  assert.notEqual(first.sessionHash,second.sessionHash);
 });
+
+test('return, downside, attribution and trade metrics reconcile to hand-calculated values',()=>{
+ const run={capital:100,final:99,returnPct:-1,maxDrawdownPct:10,
+  equity:[{date:'2024-01-02',value:110,exposure:.4},{date:'2024-01-03',value:99,exposure:.2}],
+  trades:[{side:'BUY',shares:10,price:5,commission:1},
+   {side:'SELL',shares:5,price:7,realizedPnl:9,commission:1},
+   {side:'SELL',shares:5,price:3,realizedPnl:-11,commission:1}]};
+ const control={capital:100,returnPct:-.25,equity:[{date:'2024-01-02',value:105},{date:'2024-01-03',value:99.75}]};
+ const metrics=analytics(run,control);
+ const close=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-8);
+ close(metrics.cagrPct,((.99**126)-1)*100);
+ close(metrics.sharpe,0);
+ close(metrics.sortino,0);
+ close(metrics.beta,2);
+ close(metrics.alphaPct,0);
+ close(metrics.profitFactor,9/11);
+ close(metrics.expectancy,-1);
+ close(metrics.turnoverPct,100);
+ close(metrics.averageExposurePct,30);
+ close(metrics.excessReturnPct,-.75);
+ assert.equal(metrics.commission,3);
+ const unmatched={...control,equity:[control.equity[0],{...control.equity[1],date:'2024-01-04'}]};
+ assert.equal(analytics(run,unmatched).excessReturnPct,null);
+ assert.equal(analytics(run,unmatched).beta,null);
+});

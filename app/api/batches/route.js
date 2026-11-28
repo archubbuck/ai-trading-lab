@@ -14,7 +14,7 @@ export async function GET(req){
  const params=new URL(req.url).searchParams;
  const id=params.get('id'),cursor=params.get('cursor'),mode=params.get('mode'),status=params.get('status');
  if((id!==null&&!isBatchId(id))||(cursor!==null&&!isBatchId(cursor))||
-    (mode!==null&&!batchModes.includes(mode))||(status!==null&&!['complete','partial'].includes(status))){
+    (mode!==null&&!batchModes.includes(mode))||(status!==null&&!['complete','partial','failed'].includes(status))){
   return respond({error:'Invalid saved run filter'},400);
  }
  try{

@@ -297,3 +297,31 @@ test('tenant-scoped raw research exports replay holdings and corporate actions e
   assert.equal(await getBatch(db,'other-tenant',id),null);
  }finally{await db.close()}
 });
+
+import {definePortfolioExperiment,evaluatePortfolioExperiment} from '../lib/portfolio-experiment.mjs';
+import {digest as experimentDigest} from '../lib/datasets.mjs';
+test('failed experiments retain reproducibility metadata and tenant-scoped provenance',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+  await migrateLab(db);
+  const tenant='experiment-'+crypto.randomUUID();
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenant]);
+  const dataset=normalizeResearchDataset(researchDatasetFixture(),'2025-01-01');
+  const seed=42,codeVersion='portfolio-engine-0.11.0',configuration={strategies:['trend'],seed};
+  const spec=await definePortfolioExperiment(configuration,dataset,{seed,codeVersion});
+  const {results,...experiment}=evaluatePortfolioExperiment([{dataset,benchmark:dataset.benchmark,strategy:'trend'}],spec,{money:portfolioMoney,seed});
+  assert.equal(experiment.status,'failed');
+  const saved={status:'failed',mode:'shared capital',dataset,configuration,experiment,results};
+  const id=await saveBatch(db,saved,tenant);
+  assert.equal(await saveBatch(db,saved,tenant),id);
+  const artifact=await getBatch(db,tenant,id);
+  assert.equal(artifact.experiment.spec.datasets[0].version,await experimentDigest(dataset));
+  assert.equal(await getBatch(db,'other-tenant',id),null);
+  const scope='portfolio-experiment:'+await experimentDigest(tenant);
+  const refs=(await db.query("SELECT body FROM accelerate_provenance_artifacts WHERE scope=$1 AND artifact_id='portfolio-experiment' AND version=$2",[scope,id])).rows;
+  assert.equal(refs.length,1);
+  assert.equal(refs[0].body.sha256,id);
+  assert.equal(refs[0].body.metadata.status,'failed');
+  assert.equal(refs[0].body.metadata.inputVersion,spec.datasets[0].version);
+ }finally{await db.close()}
+});
