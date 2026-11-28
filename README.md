@@ -180,3 +180,7 @@ Signed-in research readers can choose their report topics on `/reports`. Prefere
 Reports use persisted workflow outcomes, discovered leads, approved drafts, paper valuations and paper risk events. Portfolio totals use the latest saved marks before the cutoff, show how many portfolios were marked during the day, and show equity changes for portfolios with comparable prior observations. Missing marks stay unavailable. Risk reports include counts without raw order payloads, credentials, or audit reasons.
 
 Apply `accelerate-outbox/1` and `lab-daily-reports/1` and then their restricted runtime grants. The Accelerate outbox uses a unique delivery per member and date. A delivery receipt and inbox update commit together. Changed preferences or revoked membership suppress a pending report.
+
+### Production release gate
+
+See the [production verification and recovery runbook](docs/release-runbook.md) for the authenticated smoke, deployment settings, credential separation and restore evidence. The operator-only `/api/diagnostics/release` reports sanitized readiness checks.
