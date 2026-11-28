@@ -12,6 +12,7 @@ export default function PortfolioClient({offline}){
  const [symbols,setSymbols]=useState('AAPL,MSFT,SPY'),[start,setStart]=useState('2022-01-01'),[end,setEnd]=useState('2025-12-31');
  const [strategy,setStrategy]=useState('momentum'),[validate,setValidate]=useState(false),[maxPositions,setMaxPositions]=useState(5);
  const [busy,setBusy]=useState(false),[result,setResult]=useState(null),[error,setError]=useState('');
+ const [queued,setQueued]=useState(null);
 
  async function readDataset(event){
   setDataset(null);
@@ -24,20 +25,23 @@ export default function PortfolioClient({offline}){
   }catch(error){setError(error.message)}
  }
 
- async function run(){
+ async function run({queue=false,replayId}={}){
   setBusy(true);
   setError('');
-  setResult(null);
+  setQueued(null);
+  if(!queue)setResult(null);
   const body={
    ...(importing?{dataset}:{symbols:symbols.split(',').map(s=>s.trim()).filter(Boolean),start,end,benchmarkSymbol:'SPY'}),
    strategies:[strategy],capital:100000,costBps:10,maxPositions,validate,seed,
    execution:{spreadBps:spread,commission,participation:volume===''?null:Number(volume)/100}
   };
   try{
-   const response=await fetch('/api/portfolio-backtest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+   const payload=queue?{...(replayId?{replayId}:body),kind:'portfolio',requestId:crypto.randomUUID()}:body;
+   const response=await fetch(queue?'/api/research-jobs':'/api/portfolio-backtest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
    const data=await response.json();
    if(!response.ok)throw Error(data.error);
-   setResult(data);
+   if(queue)setQueued(data);
+   else setResult(data);
   }catch(error){setError(error.message)}finally{setBusy(false)}
  }
 
@@ -67,15 +71,18 @@ export default function PortfolioClient({offline}){
     <label>Previous-session volume cap (%)<input type="number" min="0.01" max="100" step="0.01" value={volume} onChange={event=>setVolume(event.target.value)}/></label>
    </div>
    <label style={{display:'flex',alignItems:'center',gap:8}}><input style={{width:'auto',margin:0}} type="checkbox" checked={validate} onChange={event=>setValidate(event.target.checked)}/>Fixed-rule chronological validation (at least 441 sessions)</label>
-   <p><button disabled={busy||(importing&&!dataset)} onClick={run}>{busy?'Running…':'Simulate portfolio'}</button></p>
+   <p><button disabled={busy||(importing&&!dataset)} onClick={()=>run()}>{busy?'Submitting…':'Simulate portfolio'}</button>
+    {!offline&&!validate&&<> <button disabled={busy||(importing&&!dataset)} onClick={()=>run({queue:true})}>Queue portfolio</button></>}
+   </p>
+   {queued&&<p role="status">Portfolio queued. <a href={'/research-jobs?job='+queued.id}>View job and advance</a></p>}
    {error&&<p role="alert">{error}</p>}
   </section>
-  {result?.results.length>0&&<PortfolioResult result={result}/>}
+  {result?.results.length>0&&<PortfolioResult result={result} replay={result.id&&!result.experiment?()=>run({queue:true,replayId:result.id}):null} busy={busy}/>}
   {result?.experiment&&<Experiment result={result}/>}
  </main>;
 }
 
-function PortfolioResult({result}){
+function PortfolioResult({result,replay,busy}){
  const shown=result.results.find(item=>item.strategy===result.experiment?.selected)??result.results[0];
  const {run,metrics,orderCount,tradeCount,controls}=shown;
  const series=[{label:'Strategy',equity:run.equity},...controls.filter(control=>control.equity.length)];
@@ -94,6 +101,7 @@ function PortfolioResult({result}){
    <p>{orderCount} next-open attempts · {tradeCount} fills · {run.openPositions.length} open positions</p>
    <p>Ending exposure {(run.equity.at(-1).exposure*100).toFixed(1)}% · {run.costBps} bps slippage · {run.execution.spreadBps} bps spread · {fmt(run.execution.commission)} commission</p>
    {result.id&&<a href={'/api/batches?id='+result.id} download>Export saved run</a>}
+   {replay&&<> <button disabled={busy} onClick={replay}>Replay saved inputs</button></>}
   </section>
   <section className="panel">
    <h2>Exposure and benchmark controls</h2>

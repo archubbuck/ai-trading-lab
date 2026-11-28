@@ -325,3 +325,98 @@ test('failed experiments retain reproducibility metadata and tenant-scoped prove
   assert.equal(refs[0].body.metadata.inputVersion,spec.datasets[0].version);
  }finally{await db.close()}
 });
+
+import {advanceResearchJob,researchRunner,submitResearchJob,terminal} from '../lib/research-workflows.mjs';
+
+test('durable portfolio jobs overlap two workers, resume and replay pinned provider snapshots',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const first=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:4}));
+ const second=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:4}));
+ try{
+  await migrateLab(first);
+  const tenantId='durable-'+crypto.randomUUID(),id='user_'+crypto.randomUUID();
+  await first.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  await first.query('INSERT INTO accelerate_identities(id) VALUES($1)',[id]);
+  const subject={tenantId,id};
+  const request={kind:'portfolio',requestId:crypto.randomUUID(),symbols:['AAPL','MSFT'],strategies:['trend','sma-cross'],
+   benchmarkSymbol:'SPY',start:'2023-01-02',end:'2023-12-29',capital:100000,costBps:10};
+  const queued=await submitResearchJob(first,subject,request);
+  assert.equal(queued.kind,'portfolio');
+  assert.equal((await submitResearchJob(first,subject,request)).id,queued.id);
+  await assert.rejects(submitResearchJob(first,subject,{...request,capital:200000}),/Conflicting workflow start/);
+  const raw=await researchRunner(first).inspect(queued.id);
+  assert.ok(JSON.stringify(raw.input).length<200);
+  assert.equal(await getBatch(first,tenantId,raw.input.inputId),null);
+
+  const fixture=researchDatasetFixture();
+  let active=0,limit=0,requests=0;
+  let release;
+  const started=new Promise(resolve=>{release=resolve});
+  const load=async query=>{
+   requests++;
+   active++;limit=Math.max(limit,active);
+   if(active===2)release();
+   let timer;
+   try{await Promise.race([started,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Workers did not overlap')),2000)})]);}
+   finally{clearTimeout(timer);active--}
+   return {symbol:query.symbol,benchmarkSymbol:query.benchmarkSymbol,datasetId:'source-'+query.symbol,
+    benchmark:fixture.benchmark,bars:fixture.securities[0].bars};
+  };
+  const one=researchRunner(first,{load}),two=researchRunner(second,{load});
+  await Promise.all([one.tick(queued.id),two.tick(queued.id)]);
+  assert.equal(limit,2);
+  async function drain(runner,jobId){
+   for(let i=0;i<15;i++){
+    const state=await runner.inspect(jobId);
+    if(terminal(state.status))return state;
+    await advanceResearchJob(runner,jobId);
+   }
+   assert.fail('Workflow did not reach a terminal state');
+  }
+  const resumed=await drain(two,queued.id);
+  assert.equal(resumed.status,'completed');
+  assert.equal(requests,2);
+  const saved=await getBatch(second,tenantId,resumed.output.id);
+  assert.equal(saved.results.length,2);
+  assert.deepEqual(saved.datasetIds,{AAPL:'source-AAPL',MSFT:'source-MSFT'});
+  assert.deepEqual((await batchPage(second,tenantId,{mode:'durable shared capital'})).batches.map(batch=>batch.id),[resumed.output.id]);
+  assert.equal(await getBatch(second,'other-tenant',resumed.output.id),null);
+  assert.equal(await submitResearchJob(second,{tenantId:'other-tenant',id},{kind:'portfolio',requestId:crypto.randomUUID(),replayId:resumed.output.id}),null);
+  const replay=await submitResearchJob(second,subject,{kind:'portfolio',requestId:crypto.randomUUID(),replayId:resumed.output.id});
+  const replayed=await drain(researchRunner(first,{load:async()=>assert.fail('Replay must not use current provider data')}),replay.id);
+  assert.equal(replayed.status,'completed');
+  const replayedResult=await getBatch(first,tenantId,replayed.output.id);
+  assert.equal(replayedResult.replayOf,resumed.output.id);
+  assert.deepEqual(replayedResult.results,saved.results);
+  assert.deepEqual(replayedResult.marketInput,saved.marketInput);
+  const independent=await submitResearchJob(first,subject,{...request,kind:'independent',requestId:crypto.randomUUID(),
+   symbols:['AAPL'],strategies:['trend']});
+  assert.equal(independent.kind,'independent');
+  const oldPath=await drain(two,independent.id);
+  assert.equal(oldPath.status,'completed');
+  assert.equal((await getBatch(second,tenantId,oldPath.output.id)).mode,'durable independent portfolios');
+ }finally{await Promise.all([first.close(),second.close()])}
+});
+
+test('an assembled portfolio result stays private when its job is cancelled before completion',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:4}));
+ try{
+  await migrateLab(db);
+  const tenantId='cancel-'+crypto.randomUUID(),id='user_'+crypto.randomUUID();
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES($1)',[id]);
+  const queued=await submitResearchJob(db,{tenantId,id},{kind:'portfolio',requestId:crypto.randomUUID(),
+   dataset:researchDatasetFixture(),strategies:['trend']});
+  const runner=researchRunner(db,{load:async()=>assert.fail('Import must not fetch data')});
+  for(let step=0;step<5;step++)assert.equal(await runner.tick(queued.id),true);
+  const state=await runner.inspect(queued.id);
+  assert.equal(state.status,'running');
+  const assemble=state.plan.nodes.find(node=>node.step.id==='assemble');
+  const artifactId=state.steps[assemble.path].output.id;
+  assert.equal(await getBatch(db,tenantId,artifactId),null);
+  assert.deepEqual(await batchPage(db,tenantId),{batches:[],nextCursor:null});
+  assert.equal(await runner.cancel(queued.id),true);
+  await runner.tick(queued.id);
+  assert.equal((await runner.inspect(queued.id)).status,'cancelled');
+  assert.equal(await getBatch(db,tenantId,artifactId),null);
+ }finally{await db.close()}
+});
