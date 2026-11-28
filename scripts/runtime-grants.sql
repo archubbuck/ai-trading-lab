@@ -49,3 +49,7 @@ GRANT SELECT, UPDATE ON public.lab_market_watch TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.accelerate_quotas, public.lab_market_leases TO lab_runtime;
 GRANT INSERT ON public.accelerate_audit_events, public.lab_paper_halt_events, public.accelerate_provenance_artifacts TO lab_runtime;
 GRANT SELECT ON public.lab_paper_halt_events TO lab_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON public.accelerate_ingestion_sources, public.accelerate_search_passages TO lab_runtime;
+GRANT SELECT, INSERT ON public.accelerate_ingestion_documents, public.lab_research_source_objects TO lab_runtime;
+GRANT INSERT ON public.accelerate_provenance_transformations, public.accelerate_provenance_inputs TO lab_runtime;

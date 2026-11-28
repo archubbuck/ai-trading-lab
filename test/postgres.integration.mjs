@@ -466,3 +466,55 @@ test('market watch isolates memberships and bounds concurrent additions',{skip:!
   await Promise.all([db.close(),otherDb.close()]);
  }
 });
+
+import { getResearchSource, importResearchSource, listResearchSources, searchResearchSources } from '../lib/research-sources.mjs';
+import { artifactSha256 } from '@accelerate/data/provenance';
+
+test('permitted source imports deduplicate concurrently and retain versions and scoped passage provenance',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const secondPool=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const tenantId='docs-'+crypto.randomUUID();
+ const owner={tenantId,id:'reviewer'};
+ const outsider={tenantId:'outside-'+crypto.randomUUID(),id:owner.id};
+ const text='<script>throw new Error("never execute")</script>\r\nThe wind forecast was updated.\r\n'+'historical '.repeat(200);
+ const input={title:'Weather field notes',url:'https://example.com/field-notes#intro',category:'academic',permitted:true,text};
+ const clock=()=>new Date('2026-01-01T13:00:00.000Z');
+ try{
+  await migrateLab(db);
+  await assert.rejects(importResearchSource(db,owner,{...input,permitted:false}),/permitted-use/);
+  await assert.rejects(importResearchSource(db,owner,{...input,url:'https://user:pass@example.com'}),/canonical HTTPS/);
+  await assert.rejects(importResearchSource(db,owner,{...input,text:'\u0001'}),/no searchable text/);
+  const [first,replay]=await Promise.all([
+   importResearchSource(db,owner,input,{clock}),
+   importResearchSource(secondPool,owner,{...input,url:'https://example.com/field-notes'},{clock})
+  ]);
+  assert.deepEqual(first,replay);
+  assert.equal(first.rawSha256,await artifactSha256(new TextEncoder().encode(text)));
+  assert.equal(first.retrievedAt,clock().toISOString());
+  assert.ok(first.passageCount>1);
+  const revised=await importResearchSource(db,owner,{...input,text:'The revised wind forecast adjusted the totals.'},{clock});
+  assert.equal(first.sourceId,revised.sourceId);
+  assert.notEqual(first.id,revised.id);
+  assert.notEqual(first.sourceVersion,revised.sourceVersion);
+  assert.equal((await listResearchSources(db,owner)).length,2);
+  const doc=await getResearchSource(db,owner,first.id);
+  const normalized=doc.passages.map(chunk=>chunk.text).join('');
+  assert.equal(normalized,text.replaceAll('\r\n','\n').trim());
+  assert.equal(doc.textSha256,await artifactSha256(normalized));
+  for(const passage of doc.passages)assert.equal(normalized.slice(passage.start,passage.end),passage.text);
+  const result=await searchResearchSources(db,owner,'wind forecast','academic');
+  assert.ok(result.hits.some(({passage})=>passage.source.id==='document:'+first.id && passage.text.includes('<script>')));
+  assert.deepEqual((await searchResearchSources(db,owner,'wind forecast','news')).hits,[]);
+  assert.deepEqual((await searchResearchSources(db,outsider,'wind forecast')).hits,[]);
+  assert.deepEqual(await listResearchSources(db,outsider),[]);
+  assert.equal(await getResearchSource(db,outsider,first.id),null);
+  const scope='research:'+await artifactSha256(tenantId);
+  const {rows}=await db.query(`SELECT
+    (SELECT count(*)::int FROM lab_research_source_objects WHERE scope=$1) raw,
+    (SELECT count(*)::int FROM accelerate_provenance_artifacts WHERE scope=$1) artifacts,
+    (SELECT count(*)::int FROM accelerate_provenance_transformations WHERE scope=$1) transformations`,[scope]);
+  assert.deepEqual(rows,[{raw:2,artifacts:4,transformations:2}]);
+ }finally{
+  await Promise.all([db.close(),secondPool.close()]);
+ }
+});
