@@ -162,3 +162,13 @@ Authorized reviewers can draft from one saved passage at a time. Results preserv
 When production drafting is enabled and the monthly cap is funded, eligible reviewers can queue a saved passage from the research sources page. Jobs are tenant-scoped and idempotent for the source, passage and pinned prompt/model/pricing version. Use **Advance job** to run an activity immediately, or the existing protected research worker can advance queued jobs. A waiting review does not consume scheduler capacity.
 
 Generation checkpoints the saved draft ID. A restarted worker reuses the saved draft and budget reservations. An ambiguous paid attempt is blocked for reconciliation and is not sent to the provider again. A different reviewer must approve or reject a candidate with a reason. Review decisions are append-only. Approval is for research only and creates no strategy promotion or order. Apply `lab-research-draft-review/1` and matching runtime grants before deploying.
+
+### Weekly source discovery
+
+Research reviewers can open `/research-discovery` to choose a Crossref topic and a weekly day at 03:00 UTC. Automatic dispatch requires both `LAB_RESEARCH_CRON_ENABLED=1` and `LAB_RESEARCH_DISCOVERY_ENABLED=1` in production, plus an active tenant schedule. These settings reuse the existing Vercel research cron and SDK PostgreSQL scheduler. Late deliveries within three days can dispatch. Pause the schedule to stop dispatching new scheduled searches. Dispatched searches recheck the setting before calling the provider.
+
+Reviewers can queue and advance a manual search independently of the automatic schedule. Each search checks up to ten Crossref metadata records for the seven completed UTC days preceding its slot. Manual runs use the preceding full calendar week and deduplicate repeat requests for that schedule and week. The application stores titles, canonical DOI links and retrieval timestamps. It does not fetch article text or run inference. Search topics go to Crossref.
+
+The run history shows the number of new candidates. The review queue is the in-app notification and shows the total waiting for a decision. DOI deduplication is tenant-scoped and preserves prior decisions across runs. Accept or dismiss each lead with a reason. Accepting a lead leaves document import and strategy approval as separate actions. Apply both the published scheduler migration and `lab-source-discovery/1` before deploying.
+
+[Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)

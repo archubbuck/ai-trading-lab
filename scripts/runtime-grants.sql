@@ -59,3 +59,9 @@ GRANT UPDATE (spent_micros, held_micros) ON public.accelerate_usage_budgets TO l
 GRANT SELECT, INSERT, UPDATE ON public.accelerate_usage_reservations TO lab_runtime;
 GRANT SELECT, INSERT ON public.lab_research_drafts TO lab_runtime;
 GRANT SELECT, INSERT ON public.lab_research_draft_reviews TO lab_runtime;
+
+GRANT SELECT, INSERT ON public.accelerate_schedules, public.accelerate_schedule_history,
+  public.lab_discovery_notices, public.lab_discovery_candidates TO lab_runtime;
+GRANT UPDATE (status,next_at) ON public.accelerate_schedules TO lab_runtime;
+GRANT UPDATE (status,reason,reviewer_id,reviewed_at) ON public.lab_discovery_candidates TO lab_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.lab_discovery_settings TO lab_runtime;

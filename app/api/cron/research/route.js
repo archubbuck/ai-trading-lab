@@ -2,6 +2,7 @@ import {operationalFlags,audited} from '../../../../lib/operations.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {runtimeDb} from '../../../../lib/db.mjs';
 import {draftDefinition,draftReviewPath} from '../../../../lib/draft-workflows.mjs';
+import {discoveryScheduler,discoveryDefinition,discoveryCronEnabled} from '../../../../lib/research-discovery.mjs';
 import {researchAiConfig} from '../../../../lib/research-ai.mjs';
 import {researchRunner,researchWorkflowNames,advanceResearchJob} from '../../../../lib/research-workflows.mjs';
 export const runtime='nodejs';
@@ -13,6 +14,10 @@ export async function GET(req){
  if(!operationalFlags().researchCron)return Response.json({enabled:false});
  return audited('research.tick',{id:'research-cron'},async()=>{try{
   const db=runtimeDb();if(!db)throw Error('Database required');
+  const discovery=discoveryCronEnabled();
+  const dispatched=discovery?await discoveryScheduler(db).tick():false;
+  const workflowNames=[...researchWorkflowNames,discoveryDefinition.name];
+  if(researchAiConfig())workflowNames.push(draftDefinition.name);
   const jobs=(await db.query(`
    SELECT id FROM accelerate_workflows
    WHERE EXISTS (SELECT 1 FROM lab_workflow_access a WHERE a.workflow_id=accelerate_workflows.id)
@@ -20,9 +25,9 @@ export async function GET(req){
     AND state->'steps'->($2::text)->>'phase' IS DISTINCT FROM 'approval'
     AND state->>'status' IN ('running','unwinding')
    ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2
-  `,[researchAiConfig()?[...researchWorkflowNames,draftDefinition.name]:researchWorkflowNames,draftReviewPath])).rows;
+  `,[workflowNames,draftReviewPath])).rows;
   const runner=researchRunner(db);
   const outcomes=await Promise.allSettled(jobs.map(j=>advanceResearchJob(runner,j.id)));
-  return Response.json({inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length});
+  return Response.json({dispatched,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length});
  }catch{return Response.json({error:'Worker unavailable'},{status:503})}});
 }
