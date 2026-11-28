@@ -36,6 +36,7 @@ GRANT SELECT, INSERT, UPDATE ON
   public.lab_datasets,
   public.lab_market_calendar_ranges,
   public.lab_market_sessions,
+  public.lab_personal_market_watchlists,
   public.lab_paper_books,
   public.lab_paper_orders,
   public.lab_paper_positions,
