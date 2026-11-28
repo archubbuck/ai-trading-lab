@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeQuery,normalizeBars,alignBars,fetchHistorical} from '../lib/market-data.mjs';
+const query=normalizeQuery({symbol:'aapl',start:'2023-01-01',end:'2024-01-01'},new Date('2025-01-01'));
+const raw=Array.from({length:202},(_,i)=>({t:new Date(Date.UTC(2023,0,i+1,5)).toISOString(),o:100,h:102,l:99,c:101,v:1000}));
+test('query normalizes and rejects invalid bounds/symbols',()=>{assert.equal(query.symbol,'AAPL');assert.equal(query.benchmark,'SPY');for(const bad of [{symbol:'../x'},{start:'2023-02-30'},{end:'2025-01-01'}])assert.throws(()=>normalizeQuery({...query,...bad},new Date('2025-01-01')))});
+test('normalization and alignment reject invalid, duplicate and missing observations',()=>{const b=normalizeBars(raw,query);assert.equal(alignBars(b,b).bars.length,202);assert.throws(()=>normalizeBars([...raw,raw[0]],query));assert.throws(()=>normalizeBars([{...raw[0],h:90}],query));assert.throws(()=>alignBars(b,b.slice(1)));});
+test('paginated historical data, fixed feed and adjustment, explicit source',async()=>{let calls=0;const result=await fetchHistorical(query,async path=>{const u=new URL(path,'https://data.alpaca.markets');assert.equal(u.searchParams.get('feed'),'iex');assert.equal(u.searchParams.get('adjustment'),'split');assert.equal(u.searchParams.get('symbols'),'AAPL,SPY');const p=calls++;assert.equal(u.searchParams.get('page_token'),p?'next':null);return {bars:{AAPL:raw.slice(p?100:0,p?202:100),SPY:raw.slice(p?100:0,p?202:100)},next_page_token:p?null:'next'}});assert.equal(calls,2);assert.equal(result.source,'Alpaca');assert.equal(result.bars.length,202)});
+test('pagination cycles and provider failures never fall back to fixtures',async()=>{await assert.rejects(fetchHistorical(query,async()=>({bars:{},next_page_token:'same'})),/pagination/);await assert.rejects(fetchHistorical(query,async()=>{throw Error('provider error')}),/provider error/)});

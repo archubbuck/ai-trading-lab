@@ -1,4 +1,23 @@
-import {runBacktest} from '../../../lib/engine.mjs';
+import {runBacktest,strategies} from '../../../lib/engine.mjs';
 import {money,fixture,demoAuthorization,logger,systemClock} from '../../../lib/sdk.mjs';
+import {alpacaHistory} from '../../../lib/alpaca.mjs';
 export const runtime='nodejs';
-export async function POST(req){if(process.env.LAB_LOCAL_DEMO!=='1')return Response.json({error:'Local demo is disabled. Configure LAB_LOCAL_DEMO=1 only on localhost.'},{status:403});try{const auth=await demoAuthorization();if(!await auth.can('local-demo','backtests.run'))return Response.json({error:'Forbidden'},{status:403});const raw=await req.text();if(raw.length>2000000)return Response.json({error:'Payload too large'},{status:413});const input=JSON.parse(raw);if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Expected an object');const data=input.bars?{bars:input.bars,benchmark:input.benchmark}:fixture(42);const result=runBacktest({...data,...(input.strategy==='benchmark'?{bars:data.benchmark}:{}),strategy:input.strategy,capital:input.capital,costBps:input.costBps},money);logger.info('Backtest completed',{strategy:result.strategy});return Response.json({...result,source:input.bars?'user-supplied':'synthetic fixture',runAt:systemClock.now().toISOString()})}catch(e){return Response.json({error:e instanceof Error?e.message:'Backtest failed'},{status:400})}}
+export const maxDuration=60;
+export async function POST(req){
+  if(process.env.LAB_LOCAL_DEMO!=='1')return Response.json({error:'Demo is disabled.'},{status:403});
+  try{
+    const auth=await demoAuthorization();
+    if(!await auth.can('local-demo','backtests.run'))return Response.json({error:'Forbidden'},{status:403});
+    const raw=await req.text();
+    if(raw.length>2000000)return Response.json({error:'Payload too large'},{status:413});
+    const input=JSON.parse(raw);
+    if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Expected an object');
+    if(!strategies.some(s=>s.id===input.strategy)||!Number.isFinite(input.capital)||input.capital<100||input.capital>1e8||!Number.isFinite(input.costBps)||input.costBps<0||input.costBps>100)throw Error('Invalid backtest configuration');
+    const source=input.source??(input.bars?'upload':'synthetic');
+    if(!['alpaca','upload','synthetic'].includes(source))throw Error('Invalid data source');
+    const data=source==='alpaca'?await alpacaHistory(input,req.signal):source==='upload'?{bars:input.bars,benchmark:input.benchmark,source:'user-supplied'}:{...fixture(42),source:'synthetic fixture'};
+    const result=runBacktest({bars:input.strategy==='benchmark'?data.benchmark:data.bars,benchmark:data.benchmark,strategy:input.strategy,capital:input.capital,costBps:input.costBps},money);
+    logger.info('Backtest completed',{strategy:result.strategy,source:data.source});
+    return Response.json({...result,source:data.source,feed:data.feed,adjustment:data.adjustment,symbol:data.symbol,benchmarkSymbol:data.benchmarkSymbol,requestedStart:data.requestedStart,requestedEnd:data.requestedEnd,observationCount:data.bars.length,runAt:systemClock.now().toISOString()},{headers:{'Cache-Control':'no-store'}});
+  }catch(e){return Response.json({error:e instanceof Error?e.message:'Backtest failed'},{status:400,headers:{'Cache-Control':'no-store'}})}
+}

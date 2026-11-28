@@ -1,6 +1,6 @@
 # AI Trading Lab
 
-Initial local-only research and historical paper-simulation MVP built against the consolidated Accelerate SDK. No live brokerage integration, real funds, credentials, cloud resources or real market data are included.
+Initial local-only research and historical paper-simulation MVP built against the consolidated Accelerate SDK. No live brokerage integration, real funds, credentials, cloud resources  are included.
 
 ## Start
 
@@ -14,12 +14,12 @@ cp .env.example .env.local
 npm run dev -- --hostname 127.0.0.1
 ```
 
-Open http://localhost:3000. Run `npm run build` to verify production compilation; deployment is not enabled. Keep `LAB_LOCAL_DEMO` unset in hosted environments.
+Open http://localhost:3000. Run `npm run build` to verify production compilation; deployment is not enabled. Keep `LAB_LOCAL_DEMO` unset in public environments; hosted demo access requires Vercel Authentication on all deployments.
 
 ## Available features
 
 - Local browser research registry for three experimental rules and a matched-allocation buy-and-hold control.
-- Deterministic synthetic daily bars or supplied aligned JSON bars; minimum 202, maximum 5000 observations. Synthetic weekdays are not a real exchange calendar.
+- Alpaca IEX split-adjusted daily OHLCV, deterministic synthetic daily bars or supplied aligned JSON bars; minimum 202, maximum 5000 observations. Synthetic weekdays are not a real exchange calendar.
 - 200-bar warmup, close-time signals, next-open execution, configurable capital and transaction cost, long-only whole shares, 10% maximum entry allocation, 20% cash reserve at entry. Position exposure can drift after entry. Mark-to-market final equity; open positions are not forcibly liquidated.
 - Equity curve, trade journal, return, maximum drawdown, illustrative annualized Sharpe (252 days, zero risk-free rate). No survivorship, corporate action, tax, liquidity or dividend model. Do not interpret fixture returns as empirical evidence.
 - Server-side demo authorization; the default endpoint is disabled unless explicitly enabled. There is no real user login.
@@ -58,3 +58,7 @@ Domain tests use a deliberately independent integer-cent adapter; the SDK integr
 6. Licensed historical market data and point-in-time security universe; corporate actions, trading calendar, validation of the original 60 strategy candidates, walk-forward validation and untouched holdout. Current rules are simplified experiments, not exact replications of the initial strategy specifications.
 7. Persistent multi-asset portfolios, exact ledger reconciliation, portfolio risk limits, deterministic execution simulator and independent benchmarks. Then Alpaca paper-only adapter, idempotent order handling, emergency halt, reconciliation and integration tests. No live-trading capability.
 8. Deploy web and worker separately after configuration, real authentication, isolation, migrations, persistence, operational checks and approved infrastructure. Vercel and Neon are intended targets, not provisioned resources.
+
+## Alpaca Basic historical data
+
+Set `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` server-side (Vercel sensitive variables or untracked local .env.local). Never commit credentials. The adapter uses `@accelerate/http/client`, `/resilience`, and `/rate-limit` with `/rate-limit/memory`. It fetches historical daily stock/ETF bars from the fixed Alpaca data host, using IEX and split adjustment only. Dividend returns are excluded. Requests cover the selected date range including the 200-session warmup; today is excluded. The adapter validates and aligns stock and benchmark dates strictly, fails rather than silently filling gaps, and never falls back to synthetic data on an Alpaca error. Pagination and response sizes are bounded. Rate limiting is per process; distributed rate limiting and durable historical storage remain future work. Paper trading endpoint configuration is reserved for future use; no orders are submitted. Provider attribution is returned with each result. Actual API entitlement, data quality and credentials must be verified in the hosted environment.
