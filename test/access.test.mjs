@@ -8,7 +8,9 @@ test('offline demo accepts only equivalent loopback origins on the same port',()
  const request=origin=>new Request('http://localhost:3000/api/backtest',{method:'POST',headers:{origin}});
  const env={NODE_ENV:'development',LAB_LOCAL_DEMO:'1'};
  assert.equal(sameOrigin(request('http://127.0.0.1:3000'),env),true);
+ assert.equal(sameOrigin(request('http://127.0.0.1:3000'),{...env,LAB_APP_URL:''}),true);
  assert.equal(sameOrigin(request('http://127.0.0.1:4000'),env),false);
  assert.equal(sameOrigin(request('http://example.test:3000'),env),false);
  assert.equal(sameOrigin(request('http://127.0.0.1:3000'),{...env,VERCEL:'1'}),false);
+ assert.equal(sameOrigin(request('http://localhost:3000'),{NODE_ENV:'production',LAB_APP_URL:''}),false);
 });
