@@ -71,3 +71,6 @@ Apply the workflow migration before using /research-jobs. The Accelerate durable
 
 ## Scheduled research worker
 The production cron runs daily at 03:00 UTC (Vercel Hobby-compatible cadence). Configure a cryptographically random CRON_SECRET as a production-only sensitive variable and LAB_RESEARCH_CRON_ENABLED=1 to activate. Each invocation advances at most two jobs by one activity each. Manual advancement remains available. Do not disable deployment protection. No brokerage execution. Higher-frequency scheduling requires confirming the team plan and consumption budget. A successful build alone does not verify scheduled delivery.
+
+## OIDC access
+Hosted API access fails closed. Configure LAB_APP_URL (canonical HTTPS origin), LAB_OIDC_ISSUER, LAB_OIDC_CLIENT_ID, LAB_OIDC_CLIENT_SECRET; register /api/auth/callback with provider. Pre-provision an identity, exact issuer/subject link, one active tenant membership and scoped role assignment using a privileged migration/operator connection. Do not link accounts by email. Preview API access is disabled until isolated storage is configured. Historical demo results remain unassigned. Local demo is offline-only. Vercel Authentication must remain enabled. Paper execution remains unimplemented. No default user or role is automatically assigned.

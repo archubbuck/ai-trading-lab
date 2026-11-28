@@ -1,10 +1,10 @@
+import {access,forbidden} from '../../../lib/access.mjs';
 import {runtimeDb} from '../../../lib/db.mjs';
-import {demoAuthorization} from '../../../lib/sdk.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-export async function GET(){
+export async function GET(req){
  const headers={'Cache-Control':'no-store'};
- if(process.env.LAB_LOCAL_DEMO!=='1'||!await(await demoAuthorization()).can('local-demo','backtests.run'))return Response.json({error:'Forbidden'},{status:403,headers});
+ const subject=await access(req,'backtests.run');if(!subject||subject.local)return forbidden();
  try{
  const db=runtimeDb();if(!db)return Response.json({database:'not configured'},{status:503,headers});
  // Read migration history only; do not use migration runner against pooled runtime connections.
