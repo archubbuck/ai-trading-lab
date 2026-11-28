@@ -701,3 +701,78 @@ test('durable extraction blocks invalid evidence and does not resend an ambiguou
   assert.equal(calls,3);
  }finally{await db.close()}
 });
+
+import { DurableWorkflowRunner } from '@accelerate/messaging/workflows';
+import { advanceDiscovery, discoveryDefinition, discoveryHandlers, discoveryScheduler, inspectDiscovery, queueManualDiscovery, reviewDiscoveryCandidate, saveDiscoverySchedule } from '../lib/research-discovery.mjs';
+
+test('scheduled discovery recovers a checkpoint, deduplicates DOI leads and retains independent tenant decisions',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='discover-'+crypto.randomUUID();
+ const reviewer={tenantId,id:'reviewer-'+tenantId};
+ const foreign={tenantId:'foreign-'+tenantId,id:reviewer.id};
+ const now=new Date();
+ const yesterday=new Date(now.getTime()-86400000);
+ const weekday=yesterday.getUTCDay();
+ const input={topic:'market microstructure',weekday,enabled:true};
+ let calls=0;
+ const load=async(_db,request)=>{
+  calls++;
+  assert.equal(request.topic,input.topic);
+  assert.equal((Date.parse(request.end)-Date.parse(request.start))/86400000,6);
+  return [
+   {DOI:'10.1234/VOLATILITY',title:['Market volatility']},
+   {DOI:'10.1234/volatility',title:['Duplicate case']},
+   {DOI:'https://ignored.example/path',title:['Invalid DOI']}
+  ];
+ };
+ const options={load,scheduled:true,clock:()=>now};
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1),($2,$2)',[tenantId,foreign.tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES ($1)',[reviewer.id]);
+  await saveDiscoverySchedule(db,reviewer,input,new Date(yesterday.toISOString().slice(0,10)+'T00:00:00Z'));
+  const claims=await Promise.all([discoveryScheduler(db).tick(),discoveryScheduler(other).tick()]);
+  assert.equal(claims.filter(Boolean).length,1);
+  const before=await inspectDiscovery(db,reviewer);
+  assert.equal(before.runs.length,1);
+  assert.equal(before.runs[0].origin,'scheduled');
+  const id=before.runs[0].id;
+  const first=new DurableWorkflowRunner(createPostgresWorkflowStore(db),[discoveryDefinition],discoveryHandlers(db,options));
+  assert.equal(await first.tick(id),true);
+  assert.equal(calls,1);
+  assert.equal((await inspectDiscovery(db,reviewer)).pending,0);
+
+  // A new worker resumes the saved scan before publication.
+  await advanceDiscovery(other,reviewer,id,options);
+  assert.equal(calls,1);
+  const after=await inspectDiscovery(db,reviewer);
+  assert.equal(after.pending,1);
+  assert.deepEqual(after.runs[0].result,{status:'scanned',matched:1,queued:1});
+  const candidate=after.candidates[0];
+  assert.equal(candidate.url,'https://doi.org/10.1234/volatility');
+  assert.equal(candidate.workflow_id,id);
+  assert.equal(await db.query('SELECT 1 FROM lab_discovery_notices WHERE workflow_id=$1',[id]).then(r=>r.rowCount),1);
+  assert.equal((await inspectDiscovery(db,foreign)).candidates.length,0);
+  await assert.rejects(advanceDiscovery(db,foreign,id,options),{status:404});
+  await assert.rejects(reviewDiscoveryCandidate(db,foreign,{doi:candidate.doi,decision:'accepted',reason:'Wrong tenant.'}),{status:409});
+  const decisions=await Promise.allSettled([
+   reviewDiscoveryCandidate(db,reviewer,{doi:candidate.doi,decision:'accepted',reason:'Relevant lead.'}),
+   reviewDiscoveryCandidate(other,reviewer,{doi:candidate.doi,decision:'dismissed',reason:'Concurrent review.'})
+  ]);
+  assert.equal(decisions.filter(result=>result.status==='fulfilled').length,1);
+
+  await saveDiscoverySchedule(db,reviewer,{...input,enabled:false},now);
+  assert.equal((await inspectDiscovery(db,reviewer)).settings.enabled,false);
+  assert.equal(await discoveryScheduler(db).tick(),false);
+  const manual=await queueManualDiscovery(db,reviewer,now);
+  assert.equal(await queueManualDiscovery(other,reviewer,now),manual);
+  await advanceDiscovery(db,reviewer,manual,options);
+  const final=await inspectDiscovery(db,reviewer);
+  assert.equal(final.candidates.length,1);
+  assert.equal(final.pending,0);
+  assert.equal(final.runs.find(run=>run.origin==='manual').result.queued,0);
+  assert.equal(calls,2);
+ }finally{await Promise.all([db.close(),other.close()])}
+});
