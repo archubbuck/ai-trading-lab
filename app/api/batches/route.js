@@ -1,3 +1,4 @@
+import {audited} from '../../../lib/operations.mjs';
 import {access,forbidden} from '../../../lib/access.mjs';
 import {batchConfig,runBatch} from '../../../lib/batch.mjs';
 import {saveBatch,listBatches} from '../../../lib/batch-store.mjs';
@@ -10,6 +11,7 @@ const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Cont
 export async function GET(req){const subject=await access(req,'research.read');if(!subject)return forbidden();try{return respond({batches:await listBatches(subject.local?null:runtimeDb(),subject.tenantId)})}catch{return respond({error:'Batch storage unavailable'},503)}}
 export async function POST(req){
  const subject=await access(req,'backtests.run');if(!subject||subject.local)return forbidden();
+ return audited('batch.run',subject,async()=>{
  try{
   const raw=await req.text();if(raw.length>16000)return respond({error:'Payload too large'},413);
   const config=batchConfig(JSON.parse(raw));
@@ -19,4 +21,5 @@ export async function POST(req){
   // Keep response bounded; full runs remain in persisted payload.
   return respond({...result,id,cohorts:result.cohorts.map(rows=>rows.map(({run,control,...row})=>row))});
  }catch{return respond({error:'Batch failed or timed out. Try fewer symbols or inspect the single-symbol endpoint.'},400)}
+});
 }
