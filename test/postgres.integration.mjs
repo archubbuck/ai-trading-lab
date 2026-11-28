@@ -100,3 +100,35 @@ test('paper orders serialize risk and fills, preserve receipts and isolate tenan
  const broken=await reconcilePaperBook(db,scope);assert.equal(broken.matched,false);assert.equal(broken.halted,true);
  }finally{await db.close()}
 });
+
+import {providerGuard,withMarketLease} from '../lib/market-coordination.mjs';
+test('independent database pools share provider quota, deduplicate datasets and recover circuit after cooldown',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const a=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const b=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+ await migrateLab(a);const tag=crypto.randomUUID(),provider='ci-'+tag;
+ const query={symbol:'TEST',benchmark:'SPY',start:'2022-01-01',end:'2023-01-01'};
+ // Isolate this cache key from every other test via distinct dates.
+ query.start=new Date(Date.UTC(1900,0,1)+0*86400000).toISOString().slice(0,10);
+ query.end=new Date(Date.parse(query.start)+365*86400000).toISOString().slice(0,10);
+ const bars=Array.from({length:202},(_,i)=>({date:new Date(Date.parse(query.start)+i*86400000).toISOString().slice(0,10),open:100,high:102,low:99,close:101,volume:1000}));
+ let loads=0;const loader=async()=>{loads++;await new Promise(r=>setTimeout(r,100));return {symbol:'TEST',benchmarkSymbol:'SPY',requestedStart:query.start,requestedEnd:query.end,feed:'iex',adjustment:'split',bars,benchmark:bars}};
+ const results=await Promise.all([historicalDataset(a,query,loader),historicalDataset(b,query,loader)]);
+ assert.equal(loads,1);assert.equal(results[0].datasetId,results[1].datasetId);
+ const demand={partition:provider,rules:[{scope:'test',algorithm:'sliding-window',limit:2,periodMs:60000}]};
+ const limiters=[a,b].map(db=>createRateLimiter(createPostgresQuotaStore(db)));
+ const permits=await Promise.all(Array.from({length:6},(_,i)=>limiters[i%2].consume(demand)));
+ assert.equal(permits.filter(x=>x.allowed).length,2);
+ let calls=0;const rateLimited=Object.assign(Error('rate limited'),{rateLimited:true});
+ await assert.rejects(providerGuard(a,provider,async()=>{calls++;throw rateLimited}),/rate limited/);
+ await assert.rejects(providerGuard(b,provider,async()=>{calls++;return 'unexpected'}),/temporarily unavailable/);
+ assert.equal(calls,1);
+ await a.query("UPDATE lab_provider_health SET open_until=clock_timestamp()-interval '1 second' WHERE provider=$1",[provider]);
+ assert.equal(await providerGuard(b,provider,async()=>{calls++;return 'recovered'}),'recovered');
+ assert.equal(calls,2);
+ const health=(await a.query('SELECT failures,open_until FROM lab_provider_health WHERE provider=$1',[provider])).rows[0];assert.equal(health.failures,0);assert.equal(health.open_until,null);
+ await a.query("INSERT INTO lab_market_leases(key,owner,expires_at) VALUES($1,'crashed',clock_timestamp()-interval '1 second')",[provider]);
+ assert.equal(await withMarketLease(b,provider,async()=>42),42);
+ assert.equal((await a.query('SELECT owner FROM lab_market_leases WHERE key=$1',[provider])).rows.length,0);
+ }finally{await Promise.all([a.close(),b.close()])}
+});
