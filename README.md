@@ -21,7 +21,7 @@ Open http://localhost:3000. Run `npm run build` to verify production compilation
 - Local browser research registry for three experimental rules and a matched-allocation buy-and-hold control.
 - Alpaca IEX split-adjusted daily OHLCV, deterministic synthetic daily bars or supplied aligned JSON bars; minimum 202, maximum 5000 observations. Synthetic weekdays are not a real exchange calendar.
 - 200-bar warmup, close-time signals, next-open execution, configurable capital and transaction cost, long-only whole shares, 10% maximum entry allocation, 20% cash reserve at entry. Position exposure can drift after entry. Mark-to-market final equity; open positions are not forcibly liquidated.
-- Equity curve, trade journal, return, maximum drawdown, illustrative annualized Sharpe (252 days, zero risk-free rate). No survivorship, corporate action, tax, liquidity or dividend model. Do not interpret fixture returns as empirical evidence.
+- Equity curve, trade journal, return, maximum drawdown, illustrative annualized Sharpe (252 days, zero risk-free rate). Hosted IEX and fixture results are price-only and do not account for survivorship. Imported research portfolios support explicit corporate actions and liquidity assumptions.
 - Server-side demo authorization; the default endpoint is disabled unless explicitly enabled. There is no real user login.
 
 Custom dataset format (provide at least 202 aligned, sorted rows in each array):
@@ -101,3 +101,22 @@ Risk administrators can record a valuation during a trusted exchange session. Ea
 Run `npm run check:architecture` to validate pinned family imports against the published SDK catalog and package exports. The gate also restricts the pure strategy, accounting, and risk modules to imports from other pure modules. Pass pricing and accounting dependencies at the call boundary. The catalog identifies installed entry points. Project discovery and scoped feature-flag edits are available through Accelerate's source checkout under `tools/operations`. The published SDK does not install that agent CLI.
 
 Start with `LAB_LOCAL_DEMO=1 npm run dev` for local deterministic fixtures and uploaded datasets. The homepage defaults to the fixture and omits provider-backed actions in this mode. The server denies Alpaca requests from the offline identity. Unset the flag for normal signed-in operation.
+
+### Point-in-time portfolio research
+
+Use **Import point-in-time dataset** in Shared-capital portfolio. Offline mode supports this workflow without Alpaca or a database. Signed-in runs save the normalized dataset, its hash, strategy versions, execution assumptions, order attempts and accounting events in the tenant-scoped run export.
+
+| Dataset field | Required content |
+| --- | --- |
+| `version`, `adjustment`, `benchmarkAdjustment`, `benchmarkSymbol` | `1`, `"raw"`, `"split"`, and the benchmark ticker. The benchmark remains a price series. |
+| `provenance` | Source identifier, calendar identifier and ISO UTC `asOf` timestamp. |
+| `sessions`, `benchmark` | Ordered exchange sessions with date and UTC open/close. Benchmark opening and closing prices cover the same dates. Supply at least 202 completed sessions. |
+| `securities` | Up to eight stable IDs, `listedOn`, optional exclusive `delistedOn`, raw daily bars with integer volume, dated `symbols` and `membership`, and an `actions` array. |
+| History entries | `from` and `knownOn`, plus `until` and `endKnownOn` for closed intervals. Symbol entries also carry `symbol`. Dates use YYYY-MM-DD. |
+| Action entries | Stable `id`, `type`, effective `date` and `knownOn`. Splits use integer `numerator` and `denominator`. Cash dividends use per-share USD `amount` and `payOn`. |
+
+The simulator uses the supplied exchange calendar, validates bar coverage for eligible securities, and computes each signal from completed observations available at that close. Date-only publication information becomes usable at the close of its stated date. It adjusts prior prices for effective splits when computing signals, and uses raw prices and whole shares for execution. A cash dividend becomes a receivable at its ex-date and spendable cash at the first supplied session on or after its payment date. Runs fail closed when a held security lacks a bar, a split would create a fractional entitlement, or simultaneous actions leave the entitlement basis ambiguous.
+
+Orders get a single attempt at the next opening price. Spread and adverse slippage adjust that price, commissions are charged per executed order, and an optional participation limit uses the prior session's volume. An unfilled remainder expires. This deliberately avoids using the current day's volume to size an opening fill or inferring the order in which daily high and low prices were reached.
+
+Hosted Alpaca IEX results continue to use split-adjusted quotes and a fixed, user-selected universe. The application does not use IEX availability or the current asset list as evidence of historical universe membership, publication timing, delisting proceeds, or a total-return benchmark. Alpaca documents corporate-action processing delays and supports several bar adjustment modes. Use a separately sourced point-in-time export when the research needs those fields, and only upload data you are entitled to use. [Alpaca corporate actions](https://docs.alpaca.markets/us/reference/corporateactions-1) · [Alpaca historical bars](https://docs.alpaca.markets/us/v1.1/reference/stockbars)
