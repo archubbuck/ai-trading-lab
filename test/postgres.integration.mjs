@@ -276,3 +276,24 @@ test('persisted paper valuations isolate tenants and mark stale or changed holdi
   await assert.rejects(db.query('UPDATE lab_paper_valuations SET cash_minor=1 WHERE book_id=$1',[book.id]),error=>error.cause?.code==='P0001');
  }finally{await db.close()}
 });
+
+import {researchDatasetFixture} from './support/research-dataset.mjs';
+import {normalizeResearchDataset} from '../lib/research-universe.mjs';
+import {simulatePortfolio} from '../lib/portfolio-engine.mjs';
+import {money as portfolioMoney} from '../lib/sdk.mjs';
+
+test('tenant-scoped raw research exports replay holdings and corporate actions exactly',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+  await migrateLab(db);
+  const tenant='point-in-time-'+crypto.randomUUID();
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenant]);
+  const dataset=normalizeResearchDataset(researchDatasetFixture(),'2025-01-01');
+  const configuration={strategy:'trend',execution:{commission:1,participation:.1}};
+  const run=simulatePortfolio({...configuration,dataset},portfolioMoney);
+  const id=await saveBatch(db,{mode:'shared capital',status:'complete',dataset,configuration,run},tenant);
+  const exported=await getBatch(db,tenant,id);
+  assert.deepEqual(simulatePortfolio({...exported.configuration,dataset:exported.dataset},portfolioMoney),exported.run);
+  assert.equal(await getBatch(db,'other-tenant',id),null);
+ }finally{await db.close()}
+});
