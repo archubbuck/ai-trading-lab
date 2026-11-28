@@ -15,6 +15,8 @@ export default function ResearchSources() {
   const [documents, setDocuments] = useState(null);
   const [selected, setSelected] = useState(null);
   const [hits, setHits] = useState(null);
+  const [draftEnabled, setDraftEnabled] = useState(false);
+  const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -23,6 +25,10 @@ export default function ResearchSources() {
     request('', { signal: controller.signal }).then(result => setDocuments(result.documents)).catch(e => {
       if (!controller.signal.aborted) setError(e.message);
     });
+    fetch('/api/research-drafts', { cache: 'no-store', signal: controller.signal })
+      .then(response => response.ok ? response.json() : { enabled: false })
+      .then(data => setDraftEnabled(data.enabled === true))
+      .catch(() => {});
     return () => controller.abort();
   }, []);
 
@@ -37,6 +43,19 @@ export default function ResearchSources() {
   async function open(id) {
     const result = await request('?id=' + encodeURIComponent(id));
     setSelected(result.document);
+    setDraft(null);
+  }
+
+  function generate(passageIndex) {
+    run(async () => {
+      const response = await fetch('/api/research-drafts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: selected.id, passageIndex })
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error);
+      setDraft(result.draft);
+    });
   }
 
   function search(event) {
@@ -114,8 +133,16 @@ export default function ResearchSources() {
         </dl>
         {selected.passages.map(passage => <article key={passage.index}>
           <h3>Characters {passage.start}–{passage.end}</h3>
+          {draftEnabled && <button disabled={busy} onClick={() => generate(passage.index)}>Generate research draft</button>}
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{passage.text}</p>
         </article>)}
+        {draft && <section aria-label="AI research draft">
+          <h3>Unreviewed research draft</h3>
+          {draft.status === 'candidate' ? <>
+            <p>{draft.hypothesis}</p><blockquote>{draft.citation.quote}</blockquote>
+            <small>Characters {draft.citation.start}–{draft.citation.end} · Passage {draft.source.passageIndex + 1}</small>
+          </> : <p>The passage did not support a draft hypothesis.</p>}
+        </section>}
       </section>}
     </>}
   </main>;

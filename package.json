@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.mjs",
     "test:sdk": "node --test test/sdk.integration.mjs",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "research:budget": "node --env-file-if-exists=.env.local scripts/research-budget.mjs",
     "test:postgres": "node --test test/postgres.integration.mjs",
     "check:architecture": "node scripts/check-architecture.mjs"
   },

@@ -53,3 +53,8 @@ GRANT SELECT ON public.lab_paper_halt_events TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.accelerate_ingestion_sources, public.accelerate_search_passages TO lab_runtime;
 GRANT SELECT, INSERT ON public.accelerate_ingestion_documents, public.lab_research_source_objects TO lab_runtime;
 GRANT INSERT ON public.accelerate_provenance_transformations, public.accelerate_provenance_inputs TO lab_runtime;
+
+GRANT SELECT ON public.accelerate_usage_budgets TO lab_runtime;
+GRANT UPDATE (spent_micros, held_micros) ON public.accelerate_usage_budgets TO lab_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.accelerate_usage_reservations TO lab_runtime;
+GRANT SELECT, INSERT ON public.lab_research_drafts TO lab_runtime;
