@@ -232,8 +232,11 @@ test('market worker retries gaps, advances both watched symbols and never duplic
   };
   const options={now,loadCalendar,loadBars};
   assert.deepEqual(await syncMarket(db,options),{inspected:2,advanced:1,errors:1,failures:[{symbol:second,reason:'INCOMPLETE_COVERAGE'}]});
+  const issue=await db.query('SELECT last_error,last_session::text FROM lab_market_watch WHERE symbol=$1',[second]);
+  assert.deepEqual(issue.rows,[{last_error:'INCOMPLETE_COVERAGE',last_session:'2023-12-29'}]);
   incomplete=false;
   assert.equal((await syncMarket(db,options)).advanced,1);
+  assert.equal((await db.query('SELECT last_error FROM lab_market_watch WHERE symbol=$1',[second])).rows[0].last_error,null);
   assert.equal((await syncMarket(db,options)).advanced,0);
   assert.equal(requests,3);
   const rows=(await db.query("SELECT symbol,count(*)::int AS bars,max(session_date)::text AS last FROM lab_daily_bars WHERE symbol IN ($1,$2) GROUP BY symbol ORDER BY symbol",[first,second])).rows;
@@ -419,4 +422,47 @@ test('an assembled portfolio result stays private when its job is cancelled befo
   assert.equal((await runner.inspect(queued.id)).status,'cancelled');
   assert.equal(await getBatch(db,tenantId,artifactId),null);
  }finally{await db.close()}
+});
+
+import { changeWatchlist, marketBrief, readWatchlist, watchlistLimit } from '../lib/market-watch.mjs';
+
+test('market watch isolates memberships and bounds concurrent additions',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const otherDb=createPostgresDatabase(new pg.Pool({connectionString}));
+ const suffix=crypto.randomUUID();
+ const owner={tenantId:'market-'+suffix,id:'owner-'+suffix};
+ const peer={tenantId:owner.tenantId,id:'peer-'+suffix};
+ const otherTenant={tenantId:'other-'+suffix,id:owner.id};
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1),($2,$2)',[owner.tenantId,otherTenant.tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES($1),($2)',[owner.id,peer.id]);
+  await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES($1,$2),($1,$3),($4,$2)',[owner.tenantId,owner.id,peer.id,otherTenant.tenantId]);
+  for(let i=0;i<watchlistLimit-1;i++)await changeWatchlist(db,owner,'TEST'+i,'add');
+  const last=await Promise.all([changeWatchlist(db,owner,'AAPL','add'),changeWatchlist(otherDb,owner,'SPY','add')]);
+  assert.equal(last.filter(Boolean).length,1);
+  const symbols=await readWatchlist(db,owner);
+  assert.equal(symbols.length,watchlistLimit);
+  assert.deepEqual(await changeWatchlist(db,owner,symbols.at(-1),'add'),symbols);
+  assert.deepEqual(await readWatchlist(db,peer),[]);
+  assert.deepEqual(await readWatchlist(db,otherTenant),[]);
+  assert.deepEqual(await changeWatchlist(db,peer,'AAPL','remove'),[]);
+  assert.equal((await changeWatchlist(db,owner,symbols.at(-1),'remove')).length,watchlistLimit-1);
+
+  const loadAsset=async symbol=>({symbol,class:'us_equity',status:'active',tradable:true,exchange:'NASDAQ'});
+  const loadCalendar=async()=>['2040-08-20','2040-08-21','2040-08-22'].map(date=>({date,open:'09:30',close:'16:00'}));
+  const loadBars=async query=>{
+   assert.equal(query.end,'2040-08-22');
+   return {symbol:'AAPL',feed:'iex',adjustment:'split',bars:[{date:'2040-08-21',close:100},{date:'2040-08-23',close:999}]};
+  };
+  const brief=await marketBrief(db,'AAPL',{now:new Date('2040-08-23T13:00:00Z'),loadAsset,loadCalendar,loadBars});
+  assert.equal(brief.priceStatus,'stale');
+  assert.deepEqual(brief.latest,{close:100,session:'2040-08-21',asOf:'2040-08-21T20:00:00.000Z'});
+  assert.deepEqual(brief.series,[{date:'2040-08-21',close:100}]);
+  assert.deepEqual(brief.coverage.missing,['2040-08-20','2040-08-22']);
+  assert.equal(await marketBrief(db,'AAPL',{loadAsset:async()=>({...(await loadAsset('AAPL')),exchange:'OTC'}),loadBars:()=>assert.fail()}),null);
+ }finally{
+  await Promise.all([db.close(),otherDb.close()]);
+ }
 });
