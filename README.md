@@ -68,3 +68,6 @@ Neon runtime uses DATABASE_URL and explicit migration CLI uses DATABASE_URL_UNPO
 
 ## Durable research (v0.6.0)
 Apply the workflow migration before using /research-jobs. The Accelerate durable runner checkpoints one asset per activity, stores content-addressed results and resumes after expiry. The protected demo UI can advance jobs manually. The authenticated cron endpoint is implemented but scheduling and CRON_SECRET are not configured; enable LAB_RESEARCH_CRON_ENABLED only after verifying isolation and provider quotas. No always-running worker is required. All jobs currently share the protected demo identity; production tenant isolation remains pending. No trading orders are supported.
+
+## Scheduled research worker
+The production cron runs daily at 03:00 UTC (Vercel Hobby-compatible cadence). Configure a cryptographically random CRON_SECRET as a production-only sensitive variable and LAB_RESEARCH_CRON_ENABLED=1 to activate. Each invocation advances at most two jobs by one activity each. Manual advancement remains available. Do not disable deployment protection. No brokerage execution. Higher-frequency scheduling requires confirming the team plan and consumption budget. A successful build alone does not verify scheduled delivery.
