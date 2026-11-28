@@ -1,3 +1,4 @@
+import {access,forbidden} from '../../../lib/access.mjs';
 import {batchConfig} from '../../../lib/batch.mjs';
 import {simulatePortfolio} from '../../../lib/portfolio-engine.mjs';
 import {fixedRuleValidation} from '../../../lib/walk-forward.mjs';
@@ -5,12 +6,12 @@ import {analytics} from '../../../lib/analytics.mjs';
 import {alpacaHistory} from '../../../lib/alpaca.mjs';
 import {saveBatch} from '../../../lib/batch-store.mjs';
 import {runtimeDb} from '../../../lib/db.mjs';
-import {money,demoAuthorization} from '../../../lib/sdk.mjs';
+import {money} from '../../../lib/sdk.mjs';
 export const runtime='nodejs';
 export const maxDuration=60;
 const respond=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function POST(req){
- if(process.env.LAB_LOCAL_DEMO!=='1'||!await(await demoAuthorization()).can('local-demo','backtests.run'))return respond({error:'Forbidden'},403);
+ const subject=await access(req,'backtests.run');if(!subject||subject.local)return forbidden();
  try{
  const raw=await req.text();if(raw.length>16000)return respond({error:'Payload too large'},413);
  const input=JSON.parse(raw),config=batchConfig(input);
@@ -24,7 +25,7 @@ export async function POST(req){
  return {strategy,metrics:analytics(run),run,validation};
  });
  const result={status:'complete',mode:'shared capital',engineVersion:'0.5.0',configuration:config,datasetIds,results};
- const id=await saveBatch(runtimeDb(),result);
+ const id=await saveBatch(runtimeDb(),result,subject.tenantId);
  return respond({...result,id,results:results.map(({strategy,metrics,run,validation})=>({strategy,metrics,run,validation:validation&&{windows:validation.windows,policy:validation.policy,validation:validation.validation.map(({window,metrics})=>({window,metrics})),holdout:{window:validation.holdout.window,metrics:validation.holdout.metrics}}}))});
  }catch{return respond({error:'Portfolio run failed: verify matching sessions, history length, credentials and database connectivity.'},400)}
 }

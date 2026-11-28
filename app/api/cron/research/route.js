@@ -10,7 +10,7 @@ export async function GET(req){
  if(process.env.VERCEL_ENV!=='production'||process.env.LAB_RESEARCH_CRON_ENABLED!=='1')return Response.json({enabled:false});
  try{
   const db=runtimeDb();if(!db)throw Error('Database required');
-  const jobs=(await db.query("SELECT id FROM accelerate_workflows WHERE id LIKE 'research-%' AND state->'plan'->>'name'='research-batch' AND state->>'status' IN ('running','unwinding') ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2")).rows;
+  const jobs=(await db.query("SELECT id FROM accelerate_workflows WHERE EXISTS (SELECT 1 FROM lab_workflow_access a WHERE a.workflow_id=accelerate_workflows.id) AND id LIKE 'research-%' AND state->'plan'->>'name'='research-batch' AND state->>'status' IN ('running','unwinding') ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2")).rows;
   const runner=researchRunner(db);
   const outcomes=await Promise.allSettled(jobs.map(j=>runner.tick(j.id)));
   return Response.json({inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length});

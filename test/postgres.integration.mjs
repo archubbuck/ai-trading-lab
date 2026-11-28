@@ -17,3 +17,40 @@ test('PostgreSQL migration, cache and shared quota integration',{skip:!process.e
   const limiter=createRateLimiter(createPostgresQuotaStore(db));const demand={partition:'test:'+crypto.randomUUID(),rules:[{scope:'test',algorithm:'sliding-window',limit:2,periodMs:60000}]};const r=await Promise.all(Array.from({length:5},()=>limiter.consume(demand)));assert.equal(r.filter(x=>x.allowed).length,2);
  }finally{await db.close()}
 });
+
+import {access} from '../lib/access.mjs';
+import {saveBatch,listBatches} from '../lib/batch-store.mjs';
+import {createPostgresScopedGrantStore} from '@accelerate/identity/authorization/postgres/scoped';
+import {createScopedAuthorization} from '@accelerate/identity/authorization/scoped';
+import {permissions} from '../lib/access.mjs';
+test('tenant access, grant isolation, revoked verifier and scoped results',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+ await migrateLab(db);
+ const tag=crypto.randomUUID(),a='a-'+tag,b='b-'+tag,u='user_u_'+tag,v='user_v_'+tag;
+ await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1),($2,$2)',[a,b]);
+ await db.query('INSERT INTO accelerate_identities(id) VALUES ($1),($2)',[u,v]);
+ await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES ($1,$2),($3,$4)',[a,u,b,v]);
+ const grants=createPostgresScopedGrantStore(db);
+ await grants.changeAssignment({action:'assign',actorId:'ci',assignment:{userId:u,roleId:'researcher',scope:{kind:'tenant',tenantId:a}}});
+ await grants.changeAssignment({action:'assign',actorId:'ci',assignment:{userId:v,roleId:'viewer',scope:{kind:'tenant',tenantId:b}}});
+ let revoked=false;
+ const verify=async()=>revoked?null:u;
+ const verifyOther=async()=>v;
+ const env={NODE_ENV:'production',LAB_LOCAL_DEMO:'1',LAB_APP_URL:'https://lab.test'};
+ const req=(method='GET',origin='https://lab.test')=>new Request('https://lab.test/api/batches',{method,headers:{origin}});
+ assert.deepEqual(await access(req(),'backtests.run',{db,env,verify}),{id:u,tenantId:a});
+ assert.equal(await access(req(),'backtests.run',{db,env,verify:verifyOther}),null);
+ assert.equal(await access(req('POST','https://evil.test'),'backtests.run',{db,env,verify}),null);
+ assert.equal(await access(req(),'research.read',{db,env,verify:async()=> 'user_unknown'}),null);
+ const scoped=createScopedAuthorization({permissions,store:grants});
+ assert.equal(await scoped.can({subject:{id:u,tenantId:a},scope:{kind:'tenant',tenantId:b}},'research.read'),false);
+ const id=await saveBatch(db,{status:'complete',mode:'test',configuration:{tag}},a);
+ assert.ok((await listBatches(db,a)).some(x=>x.id===id));
+ assert.ok(!(await listBatches(db,b)).some(x=>x.id===id));
+ revoked=true;
+ assert.equal(await access(req(),'research.read',{db,env,verify}),null);
+ await db.query('UPDATE lab_memberships SET active=false WHERE tenant_id=$1 AND identity_id=$2',[b,v]);
+ assert.equal(await access(req(),'research.read',{db,env,verify:verifyOther}),null);
+ }finally{await db.close()}
+});

@@ -1,6 +1,6 @@
 {
   "name": "ai-trading-lab",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -28,6 +28,7 @@
     "@accelerate/messaging": "0.3.0",
     "@accelerate/ai": "0.4.9",
     "@accelerate/http": "0.3.8",
-    "pg": "8.16.3"
+    "pg": "8.16.3",
+    "@clerk/nextjs": "^6.0.0"
   }
 }
