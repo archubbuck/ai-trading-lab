@@ -1,3 +1,4 @@
+import {audited} from '../../../lib/operations.mjs';
 import {access,forbidden} from '../../../lib/access.mjs';
 import {runtimeDb} from '../../../lib/db.mjs';
 import {researchRunner,publicStatus} from '../../../lib/research-workflows.mjs';
@@ -7,6 +8,7 @@ export const dynamic='force-dynamic';
 const reply=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}});
 export async function POST(req){
  const subject=await access(req,'backtests.run');if(!subject||subject.local)return forbidden();
+ return audited('research.submit',subject,async()=>{
  try{
   const db=runtimeDb();if(!db)return reply({error:'Database required'},503);
   const raw=await req.text();if(raw.length>16000)return reply({error:'Payload too large'},413);
@@ -19,6 +21,7 @@ export async function POST(req){
   if(!(await db.query('SELECT workflow_id FROM lab_workflow_access WHERE workflow_id=$1 AND tenant_id=$2',[id,subject.tenantId])).rowCount)return forbidden();
   return reply(publicStatus(await runner.inspect(id)),202);
  }catch{return reply({error:'Unable to submit research job'},400)}
+});
 }
 export async function GET(req){
  const subject=await access(req,'research.read');if(!subject||subject.local)return forbidden();
