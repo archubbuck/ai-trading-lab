@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {simulatePortfolio} from '../lib/portfolio-engine.mjs';
+import {chronologicalWindows,fixedRuleValidation} from '../lib/walk-forward.mjs';
+const money={of:n=>Math.round(n*100),number:n=>n/100,add:(a,b)=>a+b,sub:(a,b)=>a-b,times:(a,n)=>a*n};
+const series=(slope)=>Array.from({length:600},(_,i)=>({date:new Date(Date.UTC(2022,0,i+1)).toISOString().slice(0,10),open:100+i*slope,close:100+i*slope}));
+const config={assets:{AAA:series(2),BBB:series(1)},benchmark:series(.1),strategy:'trend',maxPositions:2};
+test('shared capital, next-open fills and position limits',()=>{const r=simulatePortfolio(config,money);assert.equal(r.trades[0].date,config.benchmark[201].date);assert.ok(r.equity.some(x=>x.positions===2));assert.ok(r.equity.every(x=>x.cash>=0&&x.positions<=2));assert.equal(r.trades[0].symbol,'AAA');assert.deepEqual(r,simulatePortfolio(config,money));});
+test('one slot prioritizes ranked symbol',()=>{const r=simulatePortfolio({...config,maxPositions:1},money);assert.equal(r.trades[0].symbol,'AAA');assert.ok(r.equity.every(x=>x.positions<=1));});
+test('future prices cannot change prior fills',()=>{const a=simulatePortfolio({...config,endIndex:300},money);const b=simulatePortfolio({...config,assets:{...config.assets,AAA:config.assets.AAA.map((x,i)=>i>=300?{...x,close:1,open:1}:x)},endIndex:300},money);assert.deepEqual(a,b);});
+test('chronological windows isolate holdout',()=>{const w=chronologicalWindows(600);assert.ok(w.validation.every(x=>x.end<=w.holdout.start));assert.throws(()=>chronologicalWindows(300));const r=fixedRuleValidation(config,money);assert.equal(r.holdout.run.equity.length,126);assert.ok(r.validation.every(x=>x.run.equity.length===63));});
+test('mismatched sessions and cancellation fail',()=>{assert.throws(()=>simulatePortfolio({...config,assets:{AAA:config.assets.AAA.slice(1)}},money));const a=new AbortController();a.abort();assert.throws(()=>simulatePortfolio(config,money,a.signal));});
