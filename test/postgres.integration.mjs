@@ -580,3 +580,124 @@ test('concurrent research budget reservations fail closed and repair attempts ar
   await Promise.all([db.close(),other.close()]);
  }
 });
+
+import { createPostgresWorkflowStore } from '@accelerate/messaging/workflows/postgres';
+import { advanceDraftJob, cancelDraftJob, draftDefinition, draftGeneratePath, listDraftJobs, readDraftJob, reviewDraftJob, submitDraftJob } from '../lib/draft-workflows.mjs';
+
+test('draft workflows recover a paid checkpoint, isolate tenants and require an independent immutable review',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='drafts-'+crypto.randomUUID();
+ const owner={tenantId,id:'author-'+tenantId};
+ const peer={tenantId,id:'reviewer-'+tenantId};
+ const outsider={tenantId:'foreign-'+tenantId,id:peer.id};
+ const config={price:{provider:'fixture',model:'workflow-fixture',version:'1',inputMicrosPerMillion:1000000n,outputMicrosPerMillion:1000000n}};
+ const clock=()=>new Date('2043-01-04T00:00:00Z');
+ let calls=0;
+ const provider={async generate(request){
+  calls++;
+  assert.equal(request.tools,undefined);
+  return {content:JSON.stringify({status:'candidate',hypothesis:'Check whether volatility declined after earnings.',quote:'volatility declined'}),usage:{inputTokens:50,outputTokens:10}};
+ }};
+ const options={config,provider,clock};
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1)',[tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES ($1),($2)',[owner.id,peer.id]);
+  const budget=createPostgresUsageBudgetStore(db);
+  await budget.defineBudget({id:monthlyDraftBudgetId(clock()),scope:draftBudgetScope,startsAt:new Date('2043-01-01'),endsAt:new Date('2043-02-01'),limitMicros:40000n});
+  const source=await importResearchSource(db,owner,{title:'Earnings notes',url:'https://example.com/draft-workflow',category:'academic',permitted:true,text:'Overnight volatility declined after earnings.'});
+  const input={id:source.id,passageIndex:0};
+  const submissions=await Promise.all([submitDraftJob(db,owner,input,config),submitDraftJob(other,owner,input,config)]);
+  assert.equal(submissions[0].id,submissions[1].id);
+  const id=submissions[0].id;
+  assert.equal((await listDraftJobs(db,owner)).length,1);
+  assert.equal(await readDraftJob(db,outsider,id),null);
+  assert.equal(await advanceDraftJob(db,outsider,id,options),null);
+
+  // Simulate a worker dying after persistence but before it commits its activity.
+  const persisted=await generateResearchDraft(db,owner,input,options);
+  const store=createPostgresWorkflowStore(db);
+  await store.update(id,(state,now)=>{
+   state.steps[draftGeneratePath]={phase:'active',attempt:1,input:state.input,token:'lost-worker',at:now-2000};
+  });
+  await advanceDraftJob(other,owner,id,options);
+  await db.query("UPDATE accelerate_workflows SET state=jsonb_set(state,$2::text[],'0'::jsonb) WHERE id=$1",[id,['steps',draftGeneratePath,'at']]);
+  const waiting=await advanceDraftJob(other,peer,id,options);
+  assert.equal(waiting.status,'awaiting-review');
+  assert.equal(waiting.draft.id,persisted.id);
+  assert.equal(waiting.draft.source.rawSha256,source.rawSha256);
+  assert.equal(waiting.canReview,true);
+  assert.equal(calls,1);
+  assert.ok(waiting.history.some(event=>event.type==='lease-expired'));
+  await assert.rejects(reviewDraftJob(db,owner,id,'approved','Conflict of interest'),{status:403});
+  await assert.rejects(reviewDraftJob(db,outsider,id,'approved','Cross tenant'),{status:404});
+  const outcomes=await Promise.allSettled([
+   reviewDraftJob(db,peer,id,'approved','Compared the hypothesis and quote to the source.'),
+   reviewDraftJob(other,peer,id,'approved','Duplicate race.')
+  ]);
+  assert.equal(outcomes.filter(outcome=>outcome.status==='fulfilled').length,1);
+  const approved=await readDraftJob(db,owner,id);
+  assert.equal(approved.status,'approved');
+  assert.equal(approved.draft.citation.quote,'volatility declined');
+  assert.equal(approved.history.filter(event=>event.type==='approved').length,1);
+  assert.equal((await store.get(id)).status,'completed');
+  await assert.rejects(db.query("UPDATE lab_research_draft_reviews SET reason='overwrite' WHERE workflow_id=$1",[id]),
+   error=>error.cause?.message.includes('append-only'));
+  await assert.rejects(cancelDraftJob(db,owner,id),{status:409});
+
+  const changed={...config,price:{...config.price,version:'2'}};
+  const blocked=await submitDraftJob(db,owner,input,changed);
+  assert.equal((await advanceDraftJob(db,peer,blocked.id,options)).status,'blocked');
+  assert.equal(calls,1);
+  const third={...config,price:{...config.price,version:'3'}};
+  const cancelled=await submitDraftJob(db,owner,input,third);
+  await assert.rejects(cancelDraftJob(db,peer,cancelled.id),{status:403});
+  assert.equal((await cancelDraftJob(db,owner,cancelled.id)).status,'cancelled');
+  await advanceDraftJob(other,owner,cancelled.id,options);
+  assert.equal((await store.get(cancelled.id)).status,'cancelled');
+  assert.equal((await readDraftJob(db,owner,cancelled.id)).draft,undefined);
+  assert.equal((await store.get(id)).plan.name,draftDefinition.name);
+ }finally{
+  await Promise.all([db.close(),other.close()]);
+ }
+});
+
+test('durable extraction blocks invalid evidence and does not resend an ambiguous provider attempt',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const tenantId='draft-fail-'+crypto.randomUUID();
+ const subject={tenantId,id:'author-'+tenantId};
+ const config={price:{provider:'fixture',model:'workflow-fixture',version:'1',inputMicrosPerMillion:1000000n,outputMicrosPerMillion:1000000n}};
+ const clock=()=>new Date('2044-01-04T00:00:00Z');
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1)',[tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES ($1)',[subject.id]);
+  await createPostgresUsageBudgetStore(db).defineBudget({id:monthlyDraftBudgetId(clock()),scope:draftBudgetScope,startsAt:new Date('2044-01-01'),endsAt:new Date('2044-02-01'),limitMicros:40000n});
+  const input={title:'Evidence',url:'https://example.com/separate-draft',category:'news',text:'Volume rose.',permitted:true};
+  const first=await importResearchSource(db,subject,input);
+  const second=await importResearchSource(db,subject,{...input,text:'Volume fell.'});
+  const queue=async source=>(await submitDraftJob(db,subject,{id:source.id,passageIndex:0},config)).id;
+  let calls=0;
+  const invalid={async generate(){calls++;return {
+   content:'{"status":"candidate","hypothesis":"Test a decline","quote":"None of this is in the passage"}',
+   usage:{inputTokens:30,outputTokens:10}
+  }}};
+  const id=await queue(first);
+  const blocked=await advanceDraftJob(db,subject,id,{config,clock,provider:invalid});
+  assert.equal(blocked.status,'blocked');
+  assert.equal(blocked.blockage,'invalid-draft');
+  assert.equal(blocked.draft,undefined);
+  assert.equal(blocked.canReview,false);
+  assert.equal(calls,2);
+  const ambiguous={async generate(){calls++;throw Error('ambiguous transport failure')}};
+  const uncertain=await queue(second);
+  await advanceDraftJob(db,subject,uncertain,{config,clock,provider:ambiguous});
+  await db.query("UPDATE accelerate_workflows SET state=jsonb_set(state,$2::text[],'0'::jsonb) WHERE id=$1",[uncertain,['steps',draftGeneratePath,'at']]);
+  const recovered=await advanceDraftJob(db,subject,uncertain,{config,clock,provider:ambiguous});
+  assert.equal(recovered.status,'blocked');
+  assert.equal(recovered.blockage,'attempt-recorded');
+  assert.equal(calls,3);
+ }finally{await db.close()}
+});

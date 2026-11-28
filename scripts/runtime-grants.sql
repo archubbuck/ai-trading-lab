@@ -58,3 +58,4 @@ GRANT SELECT ON public.accelerate_usage_budgets TO lab_runtime;
 GRANT UPDATE (spent_micros, held_micros) ON public.accelerate_usage_budgets TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.accelerate_usage_reservations TO lab_runtime;
 GRANT SELECT, INSERT ON public.lab_research_drafts TO lab_runtime;
+GRANT SELECT, INSERT ON public.lab_research_draft_reviews TO lab_runtime;

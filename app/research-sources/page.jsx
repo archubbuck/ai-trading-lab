@@ -4,6 +4,29 @@ import { useEffect, useState } from 'react';
 
 const sourceCategories = [['reddit', 'Reddit'], ['academic', 'Academic'], ['sec', 'SEC'], ['news', 'News'], ['other', 'Other']];
 
+async function draftRequest(query = '', method, input) {
+  const response = await fetch('/api/research-drafts' + query, {
+    cache: 'no-store', method, ...(input && {
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+    })
+  });
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error);
+  return data;
+}
+
+const jobStatus = {
+  running: 'Queued or running', unwinding: 'Finalizing', 'awaiting-review': 'Awaiting independent review',
+  approved: 'Approved for research', rejected: 'Rejected', insufficient: 'Insufficient evidence',
+  blocked: 'Blocked', failed: 'Failed', cancelled: 'Cancelled'
+};
+const blockage = {
+  'budget-exhausted': 'Research budget is exhausted or missing.', 'attempt-recorded': 'A prior provider attempt needs reconciliation.',
+  'invalid-draft': 'The model response did not validate against the source.',
+  'settings-changed': 'Drafting is disabled or the model pricing configuration changed.',
+  'source-unavailable': 'The saved source passage is unavailable.'
+};
+
 async function request(query = '', init) {
   const response = await fetch('/api/research-sources' + query, { cache: 'no-store', ...init });
   const body = await response.json();
@@ -16,7 +39,9 @@ export default function ResearchSources() {
   const [selected, setSelected] = useState(null);
   const [hits, setHits] = useState(null);
   const [draftEnabled, setDraftEnabled] = useState(false);
-  const [draft, setDraft] = useState(null);
+  const [jobs, setJobs] = useState(null);
+  const [job, setJob] = useState(null);
+  const [reviewReason, setReviewReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -27,7 +52,7 @@ export default function ResearchSources() {
     });
     fetch('/api/research-drafts', { cache: 'no-store', signal: controller.signal })
       .then(response => response.ok ? response.json() : { enabled: false })
-      .then(data => setDraftEnabled(data.enabled === true))
+      .then(data => { setDraftEnabled(data.enabled === true); setJobs(data.jobs ?? null); })
       .catch(() => {});
     return () => controller.abort();
   }, []);
@@ -43,18 +68,35 @@ export default function ResearchSources() {
   async function open(id) {
     const result = await request('?id=' + encodeURIComponent(id));
     setSelected(result.document);
-    setDraft(null);
   }
 
-  function generate(passageIndex) {
+  async function openJob(id) {
+    const result = await draftRequest('?id=' + encodeURIComponent(id));
+    setJob(result.job);
+    setReviewReason('');
+  }
+
+  async function refreshJobs() {
+    const result = await draftRequest();
+    setDraftEnabled(result.enabled);
+    setJobs(result.jobs);
+  }
+
+  function queue(passageIndex) {
     run(async () => {
-      const response = await fetch('/api/research-drafts', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: selected.id, passageIndex })
-      });
-      const result = await response.json();
-      if (!response.ok) throw Error(result.error);
-      setDraft(result.draft);
+      const result = await draftRequest('', 'POST', { id: selected.id, passageIndex });
+      setJob(result.job);
+      setReviewReason('');
+      await refreshJobs();
+    });
+  }
+
+  function changeJob(action, decision) {
+    run(async () => {
+      const result = await draftRequest('', 'PATCH', { id: job.id, action, decision, reason: reviewReason });
+      setJob(result.job);
+      setReviewReason('');
+      await refreshJobs();
     });
   }
 
@@ -86,6 +128,32 @@ export default function ResearchSources() {
     <header><div><h1>Research sources</h1><a href="/">Research home</a></div></header>
     {error && <p role="alert">{error}</p>}
     {busy && <p role="status">Working…</p>}
+    {jobs && <section className="panel">
+      <h2>Draft jobs</h2>
+      <button disabled={busy} onClick={() => run(refreshJobs)}>Refresh jobs</button>
+      {jobs.length === 0 ? <p>No draft jobs yet.</p> : <ul>{jobs.map(item => <li key={item.id}>
+        <button disabled={busy} onClick={() => run(() => openJob(item.id))}>
+          {documents?.find(document => document.id === item.sourceId)?.title ?? 'Saved source'} · Passage {item.passageIndex + 1}
+        </button>{' '}{jobStatus[item.status] ?? item.status}
+      </li>)}</ul>}
+      {job && <section aria-label="Selected draft job">
+        <h3>{jobStatus[job.status] ?? job.status}</h3>
+        {job.blockage && <p>{blockage[job.blockage]}</p>}
+        {job.draft?.status === 'candidate' && <>
+          <p>{job.draft.hypothesis}</p><blockquote>{job.draft.citation.quote}</blockquote>
+          <small>Characters {job.draft.citation.start}–{job.draft.citation.end} · Passage {job.passageIndex + 1}</small>{' '}
+          <button disabled={busy} onClick={() => run(() => open(job.sourceId))}>Open source version</button>
+        </>}
+        {job.review && <p>Review reason · {job.review.reason}</p>}
+        {job.canAdvance && <button disabled={busy} onClick={() => changeJob('advance')}>Advance job</button>}{' '}
+        {job.canCancel && <button disabled={busy} onClick={() => changeJob('cancel')}>Cancel job</button>}
+        {job.canReview && <div>
+          <p><label>Review reason <textarea value={reviewReason} onChange={event => setReviewReason(event.target.value)} maxLength={500} /></label></p>
+          <button disabled={busy || !reviewReason.trim()} onClick={() => changeJob('review', 'approved')}>Approve for research</button>{' '}
+          <button disabled={busy || !reviewReason.trim()} onClick={() => changeJob('review', 'rejected')}>Reject draft</button>
+        </div>}
+      </section>}
+    </section>}
     {documents !== null && <>
       <section className="panel">
         <h2>Search passages</h2>
@@ -133,16 +201,9 @@ export default function ResearchSources() {
         </dl>
         {selected.passages.map(passage => <article key={passage.index}>
           <h3>Characters {passage.start}–{passage.end}</h3>
-          {draftEnabled && <button disabled={busy} onClick={() => generate(passage.index)}>Generate research draft</button>}
+          {draftEnabled && <button disabled={busy} onClick={() => queue(passage.index)}>Queue draft with OpenAI</button>}
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{passage.text}</p>
         </article>)}
-        {draft && <section aria-label="AI research draft">
-          <h3>Unreviewed research draft</h3>
-          {draft.status === 'candidate' ? <>
-            <p>{draft.hypothesis}</p><blockquote>{draft.citation.quote}</blockquote>
-            <small>Characters {draft.citation.start}–{draft.citation.end} · Passage {draft.source.passageIndex + 1}</small>
-          </> : <p>The passage did not support a draft hypothesis.</p>}
-        </section>}
       </section>}
     </>}
   </main>;
