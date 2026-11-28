@@ -70,3 +70,6 @@ GRANT SELECT, INSERT ON public.accelerate_outbox, public.accelerate_outbox_recei
 GRANT UPDATE (status,attempt,available_at,token,published_at) ON public.accelerate_outbox TO lab_runtime;
 GRANT UPDATE (delivered_at,suppressed) ON public.lab_daily_reports TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.lab_report_preferences TO lab_runtime;
+
+GRANT SELECT, INSERT ON public.lab_paper_broker_intents TO lab_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.accelerate_idempotency TO lab_runtime;
