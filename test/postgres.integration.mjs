@@ -776,3 +776,79 @@ test('scheduled discovery recovers a checkpoint, deduplicates DOI leads and reta
   assert.equal(calls,2);
  }finally{await Promise.all([db.close(),other.close()])}
 });
+
+import { closedReportWindow, deliverNextReport, queueDailyReport, readDailyReports, reportMetrics, saveReportPreferences, tickDailyReports } from '../lib/daily-reports.mjs';
+
+test('daily inbox uses persisted UTC metrics, deduplicates delivery and exposes terminal delivery failures',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='reports-'+crypto.randomUUID();
+ const owner={tenantId,id:'report-owner-'+tenantId};
+ const peer={tenantId,id:'report-peer-'+tenantId};
+ const outsider={tenantId:'other-'+tenantId,id:owner.id};
+ const now=new Date('2046-08-02T03:00:00Z');
+ const prefs={research:true,portfolio:true,risk:true,failedJobs:true};
+ const book='book-'+tenantId, outsideBook='outside-'+book;
+ const job='job-'+tenantId;
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1),($2,$2)',[tenantId,outsider.tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES ($1),($2)',[owner.id,peer.id]);
+  await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES ($1,$2),($1,$3),($4,$2)',[tenantId,owner.id,peer.id,outsider.tenantId]);
+  await db.query(`INSERT INTO lab_paper_books(id,tenant_id,name,created_at) VALUES
+   ($1,$2,'fixture-private-book','2046-07-01'),($3,$4,'other-private-book','2046-07-01')`,[book,tenantId,outsideBook,outsider.tenantId]);
+  await db.query(`INSERT INTO lab_paper_valuations(book_id,observed_at,session_date,cash_minor,equity_minor,positions) VALUES
+   ($1,'2046-07-31T18:00:00Z','2046-07-31',100,12345,'[]'),($1,'2046-08-01T18:00:00Z','2046-08-01',200,12645,'[]'),
+   ($1,'2046-08-02T00:00:00Z','2046-08-02',900,99999,'[]'),($2,'2046-08-01T18:00:00Z','2046-08-01',100,99999,'[]')`,[book,outsideBook]);
+  await db.query("INSERT INTO lab_paper_halt_events(id,book_id,actor_id,halted,reason,occurred_at) VALUES ($1,$2,$3,true,'fixture-secret-reason','2046-08-01T23:59:59Z')",[job,book,owner.id]);
+  await db.query("INSERT INTO accelerate_workflows(id,state) VALUES($1,'{}')",[job]);
+  await db.query('INSERT INTO lab_workflow_access(workflow_id,tenant_id,identity_id) VALUES($1,$2,$3)',[job,tenantId,owner.id]);
+  await db.query("INSERT INTO accelerate_workflow_history(instance_id,event) VALUES($1,$2::jsonb),($1,$3::jsonb)",[job,
+   JSON.stringify({at:Date.parse('2046-08-01T00:00:00Z'),type:'failed'}),JSON.stringify({at:Date.parse('2046-08-02T00:00:00Z'),type:'completed'})]);
+  const expected={
+   research:{completedJobs:0,discoveredLeads:0,approvedDrafts:0},
+   portfolio:{books:1,valued:1,markedDuringDay:1,comparable:1,equityMinor:'12645',cashMinor:'200',equityChangeMinor:'300'},
+   risk:{halts:1,rejectedOrders:0,riskDenials:0},failedJobs:{total:1}
+  };
+  assert.deepEqual(await reportMetrics(db,tenantId,closedReportWindow(now)),expected);
+  assert.equal(await queueDailyReport(db,owner,now),false);
+  await saveReportPreferences(db,owner,prefs);
+  await saveReportPreferences(db,peer,{research:false,portfolio:false,risk:false,failedJobs:true});
+  const concurrent=await Promise.all([queueDailyReport(db,owner,now),queueDailyReport(other,owner,now)]);
+  assert.equal(concurrent.filter(Boolean).length,1);
+  const report=(await readDailyReports(db,owner)).reports[0];
+  assert.equal(report.status,'pending');
+  assert.equal(report.body,null);
+  assert.deepEqual((await readDailyReports(db,outsider)).reports,[]);
+  const worker=await tickDailyReports(other,now);
+  assert.deepEqual(worker,{queued:1,published:2,failures:0});
+  const delivered=(await readDailyReports(db,owner)).reports;
+  assert.equal(delivered.length,1);
+  assert.equal(delivered[0].status,'delivered');
+  assert.deepEqual(delivered[0].body,expected);
+  assert.deepEqual((await readDailyReports(db,peer)).reports[0].body,{failedJobs:{total:1}});
+  assert.ok(!JSON.stringify(delivered).includes('fixture-secret'));
+  assert.deepEqual(await tickDailyReports(db,now),{queued:0,published:0,failures:0});
+
+  const tomorrow=new Date('2046-08-03T03:00:00Z');
+  await queueDailyReport(db,owner,tomorrow);
+  await saveReportPreferences(db,owner,{...prefs,research:false});
+  await deliverNextReport(db);
+  assert.equal((await readDailyReports(db,owner)).reports[0].status,'suppressed');
+  assert.equal((await readDailyReports(db,owner)).reports[0].body,null);
+
+  await queueDailyReport(db,peer,tomorrow);
+  await db.query(`
+   UPDATE accelerate_outbox SET envelope=jsonb_set(envelope,'{type}','"corrupt-event"')
+   WHERE id=(SELECT id FROM lab_daily_reports WHERE tenant_id=$1 AND identity_id=$2 AND report_day='2046-08-02')
+  `,[tenantId,peer.id]);
+  assert.equal((await deliverNextReport(db,{retryDelayMs:0})).status,'retry');
+  assert.equal((await deliverNextReport(other,{retryDelayMs:0})).status,'retry');
+  assert.equal((await deliverNextReport(db,{retryDelayMs:0})).status,'dead-letter');
+  const failed=(await readDailyReports(db,peer)).reports[0];
+  assert.equal(failed.status,'delivery-failed');
+  assert.equal(failed.attempt,3);
+  assert.equal(failed.body,null);
+ }finally{await Promise.all([db.close(),other.close()])}
+});

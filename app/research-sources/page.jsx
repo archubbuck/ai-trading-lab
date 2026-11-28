@@ -125,7 +125,7 @@ export default function ResearchSources() {
   }
 
   return <main>
-    <header><div><h1>Research sources</h1><a href="/">Research home</a> · <a href="/research-discovery">Source discovery</a></div></header>
+    <header><div><h1>Research sources</h1><a href="/">Research home</a> · <a href="/research-discovery">Source discovery</a> · <a href="/reports">Daily reports</a></div></header>
     {error && <p role="alert">{error}</p>}
     {busy && <p role="status">Working…</p>}
     {jobs && <section className="panel">

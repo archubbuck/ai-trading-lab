@@ -172,3 +172,11 @@ Reviewers can queue and advance a manual search independently of the automatic s
 The run history shows the number of new candidates. The review queue is the in-app notification and shows the total waiting for a decision. DOI deduplication is tenant-scoped and preserves prior decisions across runs. Accept or dismiss each lead with a reason. Accepting a lead leaves document import and strategy approval as separate actions. Apply both the published scheduler migration and `lab-source-discovery/1` before deploying.
 
 [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+
+### Daily report inbox
+
+Signed-in research readers can choose their report topics on `/reports`. Preferences are private and initially off. Opting in queues a digest for the previous completed UTC day on the existing protected research cron. Each invocation queues and delivers at most 20 digests; longer queues are served oldest first. The inbox shows delivery attempts and terminal failures. Delivery is in-app and sends no email or external webhook.
+
+Reports use persisted workflow outcomes, discovered leads, approved drafts, paper valuations and paper risk events. Portfolio totals use the latest saved marks before the cutoff, show how many portfolios were marked during the day, and show equity changes for portfolios with comparable prior observations. Missing marks stay unavailable. Risk reports include counts without raw order payloads, credentials, or audit reasons.
+
+Apply `accelerate-outbox/1` and `lab-daily-reports/1` and then their restricted runtime grants. The Accelerate outbox uses a unique delivery per member and date. A delivery receipt and inbox update commit together. Changed preferences or revoked membership suppress a pending report.
