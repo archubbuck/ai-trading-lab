@@ -19,6 +19,11 @@ export async function GET(req) {
     return Response.json({enabled:true,verified:true},{headers});
   } catch (error) {
     const reason=error instanceof PaperAccountError?error.code:'PAPER_CHECK_FAILED';
+    if (reason==='PAPER_CREDENTIALS_REJECTED') {
+      const keyId=process.env.ALPACA_API_KEY_ID;
+      const keyIdSuffix=typeof keyId==='string' && /^[A-Za-z0-9]{8,128}$/.test(keyId)?keyId.slice(-4):null;
+      return Response.json({enabled:true,verified:false,reason,broker:error.broker,keyIdSuffix},{status:503,headers});
+    }
     return Response.json({enabled:true,verified:false,reason},{status:503,headers});
   }
 }
