@@ -1,3 +1,4 @@
+import {pollActivePaperDispatch} from '../../../../lib/paper-dispatch.mjs';
 import {tickDailyReports} from '../../../../lib/daily-reports.mjs';
 import {operationalFlags,audited,operationalLogger} from '../../../../lib/operations.mjs';
 import {timingSafeEqual} from 'node:crypto';
@@ -29,11 +30,12 @@ export async function GET(req){
    ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2
   `,[workflowNames,draftReviewPath])).rows;
   const runner=researchRunner(db);
-  const [outcomes,reportWork]=await Promise.all([
+  const [outcomes,reportWork,paperPoll]=await Promise.all([
    Promise.allSettled(jobs.map(j=>advanceResearchJob(runner,j.id))),
-   tickDailyReports(db).catch(()=>({queued:0,published:0,failures:1}))
+   tickDailyReports(db).catch(()=>({queued:0,published:0,failures:1})),
+   pollActivePaperDispatch(db).catch(()=>{logger.warn('Paper polling unavailable');return false})
   ]);
   if(reportWork.failures)logger.warn('Daily report work incomplete',reportWork);
-  return Response.json({dispatched,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length,reports:reportWork});
+  return Response.json({dispatched,paperPoll,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length,reports:reportWork});
  }catch{return Response.json({error:'Worker unavailable'},{status:503})}});
 }
