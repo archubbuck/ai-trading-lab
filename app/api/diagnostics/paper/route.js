@@ -1,5 +1,5 @@
 import { access, forbidden } from '../../../../lib/access.mjs';
-import { createPaperBroker, resolvePaperAccountId } from '../../../../lib/alpaca-paper.mjs';
+import { createPaperBroker, PaperAccountError, resolvePaperAccountId } from '../../../../lib/alpaca-paper.mjs';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -17,7 +17,8 @@ export async function GET(req) {
     }
     await createPaperBroker().account();
     return Response.json({enabled:true,verified:true},{headers});
-  } catch {
-    return Response.json({enabled:true,verified:false},{status:503,headers});
+  } catch (error) {
+    const reason=error instanceof PaperAccountError?error.code:'PAPER_CHECK_FAILED';
+    return Response.json({enabled:true,verified:false,reason},{status:503,headers});
   }
 }
