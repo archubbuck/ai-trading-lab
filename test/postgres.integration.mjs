@@ -911,7 +911,7 @@ test('paper submissions use one POST across pools and reconcile an ambiguous out
  const accountId=crypto.randomUUID(), remoteId=crypto.randomUUID();
  const account={id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false};
  const env={VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
-  ALPACA_PAPER_API_KEY_ID:'fixture',ALPACA_PAPER_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
+  ALPACA_API_KEY_ID:'fixture',ALPACA_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
  const terms={symbol:'AAPL',side:'buy',shares:2,limitPrice:'100.00'};
  const clientId=paperClientOrderId(accountId,'first'), rejectedId=paperClientOrderId(accountId,'rejected');
  const goneId=paperClientOrderId(accountId,'never-confirmed'), successId=paperClientOrderId(accountId,'confirmed');
@@ -1108,7 +1108,7 @@ test('hosted paper workflow rechecks risk before dispatch and reconciles a lost 
  const actorId='trader-'+tenantId;
  const accountId=crypto.randomUUID(),brokerId=crypto.randomUUID();
  const env={VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
-  ALPACA_PAPER_API_KEY_ID:'fixture',ALPACA_PAPER_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
+  ALPACA_API_KEY_ID:'fixture',ALPACA_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
  const now=new Date('2048-02-04T16:04:00.000Z'),clock=()=>now;
  const scope={tenantId,actorId,orderId:'order-a'};
  const order={symbol:'AAPL',side:'buy',shares:1,limitPrice:'100.00',fee:'0.00'};

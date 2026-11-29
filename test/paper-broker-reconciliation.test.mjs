@@ -5,7 +5,7 @@ import { compareBrokerSnapshot } from '../lib/paper-broker-reconciliation.mjs';
 
 const accountId='7223cb66-6519-4828-b1d2-7915d17c2a9a';
 const env={VERCEL_ENV:'production',LAB_PAPER_RECONCILIATION_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
- ALPACA_PAPER_API_KEY_ID:'fixture-key',ALPACA_PAPER_API_SECRET_KEY:'fixture-secret',ALPACA_PAPER_ACCOUNT_ID:accountId};
+ ALPACA_API_KEY_ID:'fixture-key',ALPACA_API_SECRET_KEY:'fixture-secret',ALPACA_PAPER_ACCOUNT_ID:accountId};
 const internal={cash:'100.01',positions:[{symbol:'AAPL',shares:'2'}]};
 const position={symbol:'AAPL',assetClass:'us_equity',qty:'2.000',side:'long'};
 const snapshot={account:{id:accountId,cash:'100.0100',currency:'USD'},positions:[position],openOrderCount:0};
