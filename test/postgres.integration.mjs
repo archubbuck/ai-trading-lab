@@ -108,7 +108,7 @@ test('strategy versions are immutable and lifecycle reviews are tenant isolated'
 test('strategy reviewer permission is distinct and stale decisions are rejected',{skip:!process.env.TEST_DATABASE_URL},async()=>{const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));try{await migrateLab(db);const tag=crypto.randomUUID(),tenant='review-'+tag,u='user_reviewer_'+tag,v='user_researcher_'+tag;await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenant]);await db.query('INSERT INTO accelerate_identities(id) VALUES($1),($2)',[u,v]);await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES($1,$2),($1,$3)',[tenant,u,v]);const grants=createPostgresScopedGrantStore(db);for(const [userId,roleId] of [[u,'strategy-reviewer'],[v,'researcher']])await grants.changeAssignment({action:'assign',actorId:'ci',assignment:{userId,roleId,scope:{kind:'tenant',tenantId:tenant}}});const req=new Request('https://lab.test/api/strategies',{method:'POST',headers:{origin:'https://lab.test'}}),env={NODE_ENV:'production',LAB_APP_URL:'https://lab.test'};assert.equal(await access(req,'research.review',{db,env,verify:async()=>v}),null);assert.equal(await access(req,'backtests.run',{db,env,verify:async()=>u}),null);assert.deepEqual(await access(req,'research.review',{db,env,verify:async()=>u}),{id:u,tenantId:tenant});const input={tenantId:tenant,actorId:u,id:'momentum',version:'1.0.0',from:'candidate',to:'validated',evidence:'CI fixture only'};await reviewStrategy(db,input);await assert.rejects(reviewStrategy(db,input),/Strategy review changed/)}finally{await db.close()}});
 
 import {createPaperBook,setPaperHalt,reconcilePaperBook,recordSimulatedFill,reversePaperFill} from '../lib/paper-store.mjs';
-import {proposeOrder,decideOrder,simulateApprovedOrder} from '../lib/paper-orders.mjs';
+import {proposeFromPaperSignal,proposeOrder,decideOrder,simulateApprovedOrder} from '../lib/paper-orders.mjs';
 import {markPaperBook} from '../lib/paper-valuation.mjs';
 test('paper orders serialize risk and fills, preserve receipts and isolate tenants',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:4}));
@@ -1221,8 +1221,10 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
    if(date.getUTCDay()>=1&&date.getUTCDay()<=5)bars.unshift({date:date.toISOString().slice(0,10),open:100+bars.length/2,close:101+bars.length/2});
   }
   assert.equal(bars.at(-1).date,session);
+  const benchmark=bars.map(bar=>({...bar}));
+  bars.at(-1).close=200;
   const payload={source:'Alpaca',feed:'iex',adjustment:'split',symbol:query.symbol,benchmarkSymbol:query.benchmarkSymbol,
-   requestedStart:query.start,requestedEnd:query.end,bars,benchmark:bars};
+   requestedStart:query.start,requestedEnd:query.end,bars,benchmark};
   const datasetId=await experimentDigest(payload);
   await db.query("INSERT INTO lab_datasets(id,query_key,retrieved_at,payload) VALUES($1,'fixture',now(),$2::jsonb) ON CONFLICT DO NOTHING",[datasetId,JSON.stringify(payload)]);
   return {...payload,datasetId};
@@ -1265,6 +1267,43 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
   assert.equal(rows[0].payload.configuration.queries[0].end,session);
   assert.equal(rows[0].payload.datasetId,completed.result.datasetId);
   assert.equal(rows[0].payload.rows.length,1);
+  assert.deepEqual(rows[0].payload.scheduledEvaluation.signal,{
+   version:1,symbol:settings.symbol,strategy:'momentum',strategyVersion:'1.0.0',flat:'buy',holding:'hold'
+  });
+
+  const nextSession=new Date('2049-08-02T15:00:00Z');
+  await db.query(`INSERT INTO lab_market_sessions(session_date,open_at,close_at,source) VALUES
+    ('2049-08-02','2049-08-02T13:30Z','2049-08-02T20:00Z','fixture')`);
+  await db.query(`INSERT INTO lab_market_calendar_ranges(start_date,end_date) VALUES('2049-08-01','2049-08-01')`);
+  const book=await createPaperBook(db,{tenantId,name:'Signal fixture',capital:'10000.00',now:nextSession});
+  const scope={tenantId,bookId:book.id,actorId:'paper-proposer'};
+  const quotes={[settings.symbol]:{price:'100.00',at:nextSession.toISOString()}};
+  const proposal={evidenceId:completed.result.id,shares:1,limitPrice:'100.00',quotes,now:nextSession};
+  assert.equal((await proposeFromPaperSignal(db,{...scope,tenantId:outsider.tenantId},proposal)).reason,'SIGNAL_NOT_FOUND');
+  assert.equal((await proposeFromPaperSignal(db,scope,{...proposal,now})).reason,'SIGNAL_SESSION_EXPIRED');
+  assert.equal((await proposeFromPaperSignal(db,scope,proposal)).reason,'HALTED');
+  await setPaperHalt(db,{...scope,halted:false,reason:'Fixture'});
+  await markPaperBook(db,{...scope,now:nextSession,clock:()=>nextSession,loadQuotes:async()=>({})});
+  const results=await Promise.all([proposeFromPaperSignal(db,scope,proposal),proposeFromPaperSignal(other,scope,proposal)]);
+  assert.deepEqual(results[0],results[1]);
+  const {id:orderId}=results[0];
+  assert.match(orderId,/^signal-/);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM lab_paper_order_events WHERE book_id=$1 AND order_id=$2",[book.id,orderId])).rows[0].count,1);
+  await assert.rejects(decideOrder(db,{...scope,id:orderId,decision:'approved',reason:'Fixture'}),/Independent approval required/);
+  await decideOrder(db,{...scope,actorId:'risk-admin',id:orderId,decision:'approved',reason:'Fixture'});
+  assert.equal((await simulateApprovedOrder(db,{...scope,id:orderId,quotes:{},now:nextSession})).reason,'STALE_QUOTE');
+  assert.equal((await simulateApprovedOrder(db,{...scope,id:orderId,quotes,now:nextSession})).state,'simulated');
+  assert.equal((await proposeFromPaperSignal(db,scope,proposal)).state,'simulated');
+  const saved=(await db.query('SELECT payload FROM lab_paper_orders WHERE book_id=$1 AND id=$2',[book.id,orderId])).rows[0];
+  assert.equal(saved.payload.signalEvidence,proposal.evidenceId);
+
+  const blockedBook=await createPaperBook(db,{tenantId,name:'Mapped signal fixture',capital:'10000.00',now:nextSession});
+  const blockedScope={...scope,bookId:blockedBook.id};
+  await db.query('INSERT INTO lab_paper_broker_accounts(tenant_id,book_id,account_id) VALUES($1,$2,$3)',
+   [tenantId,blockedBook.id,crypto.randomUUID()]);
+  assert.equal((await proposeFromPaperSignal(db,blockedScope,proposal)).reason,'SIGNAL_INTERNAL_ONLY');
+  await reviewStrategy(db,{tenantId,actorId:reviewer.id,id:'momentum',version:'1.0.0',to:'retired',evidence:'Retired after evidence'});
+  assert.equal((await proposeFromPaperSignal(db,blockedScope,proposal)).reason,'STRATEGY_APPROVAL_CHANGED');
 
   await saveScheduledEvaluation(db,reviewer,{...settings,strategy:'trend'});
   const retired=await queueScheduledEvaluation(db,reviewer,{now});
