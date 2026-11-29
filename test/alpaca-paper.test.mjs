@@ -92,8 +92,17 @@ test('account UUID lookup uses only the pinned paper account API and requires th
 test('account diagnostics distinguish credential and broker failures without exposing provider details',async()=>{
  const lookupEnv={...env,ALPACA_PAPER_ACCOUNT_ID:'PA_FIXTURE'};
  const lookup=send=>resolvePaperAccountId({env:lookupEnv,transport:{send}});
- await assert.rejects(lookup(async()=>({status:401,body:{message:'provider details'}})),{
-  code:'PAPER_CREDENTIALS_REJECTED',message:'Paper account verification failed'
+ await assert.rejects(lookup(async()=>({
+  status:401,headers:{'x-request-id':'request-123'},body:{message:'provider details'}
+ })),error=>{
+  assert.equal(error.code,'PAPER_CREDENTIALS_REJECTED');
+  assert.equal(error.message,'Paper account verification failed');
+  assert.deepEqual(error.broker,{status:401,requestId:'request-123'});
+  return true;
+ });
+ await assert.rejects(lookup(async()=>({status:403,headers:{'x-request-id':'untrusted value!'}})),error=>{
+  assert.deepEqual(error.broker,{status:403});
+  return true;
  });
  await assert.rejects(lookup(async()=>({status:503})),{code:'PAPER_BROKER_RESPONSE_ERROR'});
  await assert.rejects(lookup(async()=>({status:200,body:{...account,trading_blocked:true}})),{code:'PAPER_ACCOUNT_RESTRICTED'});
