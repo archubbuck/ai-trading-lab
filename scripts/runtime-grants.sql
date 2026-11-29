@@ -79,3 +79,6 @@ GRANT SELECT, INSERT ON public.lab_paper_broker_checks TO lab_runtime;
 
 GRANT SELECT, INSERT ON public.lab_paper_broker_orders, public.lab_paper_broker_fills, public.lab_paper_broker_cancels TO lab_runtime;
 GRANT UPDATE (state,broker_status,updated_at) ON public.lab_paper_broker_cancels TO lab_runtime;
+
+GRANT SELECT, INSERT ON public.lab_paper_dispatches TO lab_runtime;
+GRANT UPDATE (finished_at) ON public.lab_paper_dispatches TO lab_runtime;

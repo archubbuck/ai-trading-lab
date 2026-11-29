@@ -1083,3 +1083,103 @@ test('linked paper orders post partial executions once and recover a cancelled o
   assert.equal((await syncPaperBrokerFills(db,scope,{observer,clock})).posted,0);
  }finally{await Promise.all([db.close(),worker.close()])}
 });
+
+import { armPaperDispatch,advancePaperDispatch,paperDispatchEnabled,queuePaperDispatch } from '../lib/paper-dispatch.mjs';
+
+test('hosted paper workflow rechecks risk before dispatch and reconciles a lost submission across workers',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='dispatch-'+crypto.randomUUID();
+ const actorId='trader-'+tenantId;
+ const accountId=crypto.randomUUID(),brokerId=crypto.randomUUID();
+ const env={VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
+  ALPACA_PAPER_API_KEY_ID:'fixture',ALPACA_PAPER_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
+ const now=new Date('2048-02-04T16:04:00.000Z'),clock=()=>now;
+ const scope={tenantId,actorId,orderId:'order-a'};
+ const order={symbol:'AAPL',side:'buy',shares:1,limitPrice:'100.00',fee:'0.00'};
+ let submitCalls=0,cash='10000.00',positions=[],openOrderCount=0,ask='100.00',normalized,raw;
+ let activities=[];
+ const observer={
+  async snapshot(expected){assert.equal(expected,accountId);return {account:{id:accountId,cash,currency:'USD'},positions,openOrderCount}},
+  async lookup(id,expected){assert.equal(expected,accountId);return normalized?.clientOrderId===id?normalized:null},
+  async fills(id,_after,expected){assert.equal(id,brokerId);assert.equal(expected,accountId);return activities}
+ };
+ const quotes=async()=>({AAPL:{price:'99.50',bid:'99.00',ask,at:now.toISOString()}});
+ const transport={async send(req){
+  if(req.url==='/v2/account')return {status:200,body:{id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false}};
+  if(req.method==='GET')return raw?{status:200,body:raw}:{status:404};
+  assert.equal(req.method,'POST');
+  submitCalls++;
+  assert.equal(req.body.client_order_id,paperClientOrderId(scope.bookId,scope.orderId));
+  raw={...req.body,id:brokerId,status:'accepted',filled_qty:'0',submitted_at:now.toISOString()};
+  normalized={id:brokerId,clientOrderId:raw.client_order_id,symbol:'AAPL',side:'buy',quantity:'1',limitPrice:'100.00',
+    status:'accepted',filledQuantity:'0',submittedAt:now.toISOString()};
+  throw Error('paper broker accepted but response was lost');
+ }};
+ const options={broker:createPaperBroker({env,transport,db}),observer,quotes,clock};
+ const otherOptions={...options,broker:createPaperBroker({env,transport,db:other})};
+ try{
+  await migrateLab(db);
+  assert.equal(paperDispatchEnabled(env),false);
+  assert.equal(paperDispatchEnabled({...env,LAB_PAPER_RECONCILIATION_ENABLED:'1'}),true);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES($1)',[actorId]);
+  const book=await createPaperBook(db,{tenantId,name:'Paper dispatch fixture',capital:'10000.00',now:new Date('2048-02-04T13:00:00Z')});
+  scope.bookId=book.id;
+  await mapPaperBrokerAccount(db,{tenantId,bookId:book.id,accountId});
+  await db.query(`INSERT INTO lab_market_sessions(session_date,open_at,close_at,source)
+   VALUES ('2048-02-04','2048-02-04T14:30:00Z','2048-02-04T21:00:00Z','fixture') ON CONFLICT DO NOTHING`);
+  await db.query(`INSERT INTO lab_paper_risk_marks(book_id,peak_equity,day_opening_equity,session_date,marked_at)
+   VALUES($1,'10000.00','10000.00','2048-02-04','2048-02-04T15:00:00Z')`,[book.id]);
+  async function seedOrder(id) {
+   await db.query("INSERT INTO lab_paper_orders(book_id,id,fingerprint,payload,proposed_by,state) VALUES($1,$2,'fixture',$3::jsonb,'author','proposed')",
+    [book.id,id,JSON.stringify(order)]);
+   await decideOrder(db,{tenantId,bookId:book.id,actorId:'reviewer',id,decision:'approved',reason:'Independent review'});
+  }
+  await seedOrder(scope.orderId);
+  await assert.rejects(queuePaperDispatch(db,scope),{code:'HALTED'});
+  cash='9999.99';
+  assert.deepEqual(await armPaperDispatch(db,scope,{observer}),{armed:false,reason:'CASH_MISMATCH'});
+  cash='10000.00';
+  assert.deepEqual(await armPaperDispatch(db,scope,{observer}),{armed:true});
+  await assert.rejects(simulateApprovedOrder(db,{...scope,id:scope.orderId,quotes:{},now}),/cannot simulate/);
+  const submissions=await Promise.all([queuePaperDispatch(db,scope),queuePaperDispatch(other,scope)]);
+  assert.equal(submissions[0].id,submissions[1].id);
+  await assert.rejects(decideOrder(db,{tenantId,bookId:book.id,id:scope.orderId,actorId:'reviewer',decision:'cancelled',reason:'Use broker instead'}),/requires broker cancellation/);
+
+  const first=await advancePaperDispatch(db,scope,options);
+  assert.equal(first.submission.status,'unknown');
+  assert.equal(submitCalls,1);
+  // Model a worker that loses the SDK checkpoint after the adapter commits the intent.
+  await db.query(`UPDATE accelerate_workflows SET state=jsonb_set(state,$2::text[],$3::jsonb)
+   WHERE id=$1`,[submissions[0].id,['steps','/submit'],JSON.stringify({phase:'ready',input:{},attempt:1,at:0})]);
+  const recovery=await advancePaperDispatch(other,scope,otherOptions);
+  assert.equal(recovery.submission.status,'recovering');
+  assert.equal(submitCalls,1);
+
+  normalized={...normalized,status:'filled',filledQuantity:'1'};
+  activities=[{activityType:'FILL',id:'fill-a',orderId:brokerId,symbol:'AAPL',side:'buy',
+   price:'99.50',quantity:'1',cumulativeQuantity:'1',transactionTime:now.toISOString()}];
+  cash='9900.50';
+  positions=[{symbol:'AAPL',side:'long',assetClass:'us_equity',qty:'1'}];
+  const completed=await advancePaperDispatch(other,scope,otherOptions);
+  assert.equal(completed.status,'completed');
+  assert.equal(completed.result.status,'filled');
+  assert.equal(completed.settled,true);
+  assert.equal(submitCalls,1);
+  const ledger=await reconcilePaperBook(db,{tenantId,bookId:book.id});
+  assert.equal(ledger.cash,'9900.50');
+  assert.equal(ledger.halted,true);
+
+  const bad={...scope,orderId:'order-b'};
+  await seedOrder(bad.orderId);
+  assert.deepEqual(await armPaperDispatch(db,bad,{observer}),{armed:true});
+  await queuePaperDispatch(db,bad);
+  ask='100.01';
+  const blocked=await advancePaperDispatch(db,bad,options);
+  assert.equal(blocked.submission.reason,'LIMIT_OUTSIDE_EXECUTABLE_QUOTE');
+  assert.equal(blocked.settled,true);
+  assert.equal(submitCalls,1);
+ }finally{await Promise.all([db.close(),other.close()])}
+});
