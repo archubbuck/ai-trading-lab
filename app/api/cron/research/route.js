@@ -1,3 +1,4 @@
+import {syncMarket} from '../../../../lib/market-sync.mjs';
 import {closeValuationCronEnabled,tickCloseValuations} from '../../../../lib/paper-close-valuations.mjs';
 import {evaluationCronEnabled,dispatchScheduledEvaluations,scheduledEvaluationDefinition} from '../../../../lib/scheduled-evaluations.mjs';
 import {pollActivePaperDispatch} from '../../../../lib/paper-dispatch.mjs';
@@ -35,16 +36,21 @@ export async function GET(req){
   const valuations=closeValuationCronEnabled()
    ? tickCloseValuations(db).catch(()=>({inspected:0,recorded:0,waiting:0,errors:1}))
    : Promise.resolve(null);
-  const [outcomes,reportWork,paperPoll,evaluations,closeValuations]=await Promise.all([
+  const [outcomes,reportWork,paperPoll,evaluations,closeValuations,marketRecovery]=await Promise.all([
    Promise.allSettled(jobs.map(j=>advanceResearchJob(runner,j.id))),
    valuations.then(()=>tickDailyReports(db)).catch(()=>({queued:0,published:0,failures:1})),
    pollActivePaperDispatch(db).catch(()=>{logger.warn('Paper polling unavailable');return false}),
    evaluationCronEnabled()?dispatchScheduledEvaluations(db).catch(()=>({queued:0,waiting:0,errors:1})):null,
-   valuations
+   valuations,
+   operationalFlags().marketCron?syncMarket(db,{resumeOnly:true,signal:AbortSignal.timeout(35000)})
+    .catch(()=>({status:'unavailable',failures:[]})):null
   ]);
   if(reportWork.failures)logger.warn('Daily report work incomplete',reportWork);
   if(evaluations?.errors)logger.warn('Scheduled evaluation dispatch incomplete',{errors:evaluations.errors});
   if(closeValuations?.errors||closeValuations?.waiting)logger.warn('Scheduled portfolio valuation incomplete',closeValuations);
-  return Response.json({dispatched,paperPoll,evaluations,closeValuations,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length,reports:reportWork});
+  if(marketRecovery?.failures.length||['failed','unavailable'].includes(marketRecovery?.status)){
+   logger.warn('Market workflow recovery incomplete',marketRecovery);
+  }
+  return Response.json({dispatched,paperPoll,evaluations,closeValuations,marketRecovery,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length,reports:reportWork});
  }catch{return Response.json({error:'Worker unavailable'},{status:503})}});
 }

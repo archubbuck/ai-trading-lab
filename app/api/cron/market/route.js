@@ -12,7 +12,9 @@ export async function GET(req){
  if(!operationalFlags().marketCron)return Response.json({enabled:false});
  return audited('market.sync',{id:'market-cron'},async()=>{
   const result=await syncMarket(runtimeDb());
-  if(result.errors||result.deferred)logger.warn('Market synchronization incomplete',result);
-  return Response.json(result,{status:result.errors||result.deferred?503:200});
+  const failed=result.status==='failed'||result.failures.length>0;
+  if(failed)logger.warn('Market synchronization incomplete',result);
+  else logger.info('Market ingestion workflow',{workflowId:result.workflowId,status:result.status});
+  return Response.json(result,{status:failed?503:result.status==='running'?202:200});
  });
 }
