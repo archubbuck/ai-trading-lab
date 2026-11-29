@@ -1183,3 +1183,84 @@ test('hosted paper workflow rechecks risk before dispatch and reconciles a lost 
   assert.equal(submitCalls,1);
  }finally{await Promise.all([db.close(),other.close()])}
 });
+
+import {
+ advanceScheduledEvaluation,dispatchScheduledEvaluations,inspectScheduledEvaluations,
+ queueScheduledEvaluation,saveScheduledEvaluation,scheduledEvaluationDefinition,scheduledEvaluationHandlers
+} from '../lib/scheduled-evaluations.mjs';
+
+test('scheduled evaluation shares one session job, replays its pinned bars and blocks retired rules',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='scheduled-'+crypto.randomUUID(),reviewer={tenantId,id:'reviewer-'+tenantId};
+ const outsider={tenantId:'unrelated-'+tenantId,id:reviewer.id};
+ const session='2049-07-30';
+ const now=new Date('2049-08-01T03:00:00Z');
+ const settings={symbol:'SWAAA',benchmark:'SWBBB',strategy:'momentum',version:'1.0.0',enabled:true};
+ let reads=0;
+ const options={load:async query=>{
+  reads++;
+  const bars=[];
+  for(let t=Date.parse(query.end); bars.length<480; t-=86400000) {
+   const date=new Date(t);
+   if(date.getUTCDay()>=1&&date.getUTCDay()<=5)bars.unshift({date:date.toISOString().slice(0,10),open:100+bars.length/2,close:101+bars.length/2});
+  }
+  assert.equal(bars.at(-1).date,session);
+  const payload={source:'Alpaca',feed:'iex',adjustment:'split',symbol:query.symbol,benchmarkSymbol:query.benchmarkSymbol,
+   requestedStart:query.start,requestedEnd:query.end,bars,benchmark:bars};
+  const datasetId=await experimentDigest(payload);
+  await db.query("INSERT INTO lab_datasets(id,query_key,retrieved_at,payload) VALUES($1,'fixture',now(),$2::jsonb) ON CONFLICT DO NOTHING",[datasetId,JSON.stringify(payload)]);
+  return {...payload,datasetId};
+ }};
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1),($2,$2)',[tenantId,outsider.tenantId]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES($1)',[reviewer.id]);
+  await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES($1,$2),($3,$2)',[tenantId,reviewer.id,outsider.tenantId]);
+  await assert.rejects(saveScheduledEvaluation(db,reviewer,settings),{code:'APPROVED_STRATEGY_REQUIRED'});
+  for(const id of ['momentum','trend']){
+   await reviewStrategy(db,{tenantId,actorId:reviewer.id,id,version:'1.0.0',to:'validated',evidence:'Deterministic fixture'});
+   await reviewStrategy(db,{tenantId,actorId:reviewer.id,id,version:'1.0.0',to:'approved',evidence:'Approved fixture'});
+  }
+  await saveScheduledEvaluation(db,reviewer,settings);
+  await assert.rejects(queueScheduledEvaluation(db,reviewer,{now}),{code:'MARKET_SESSION_NOT_SYNCHRONIZED'});
+  await db.query(`INSERT INTO lab_market_sessions(session_date,open_at,close_at,source) VALUES
+   ($1,'2049-07-30T13:30Z','2049-07-30T20:00Z','fixture')`,[session]);
+  await db.query(`INSERT INTO lab_market_calendar_ranges(start_date,end_date)
+   VALUES('2049-07-30','2049-07-30'),('2049-07-31','2049-07-31')`);
+  await db.query("INSERT INTO lab_market_watch(symbol,last_session) VALUES($1,$3),($2,$3)",[settings.symbol,settings.benchmark,session]);
+  await db.query("INSERT INTO lab_daily_bars(symbol,feed,adjustment,session_date,payload) VALUES($1,'iex','split',$2,'{}')",[settings.symbol,session]);
+  await assert.rejects(queueScheduledEvaluation(db,reviewer,{now}),{code:'MARKET_SESSION_NOT_SYNCHRONIZED'});
+  await db.query("INSERT INTO lab_daily_bars(symbol,feed,adjustment,session_date,payload) VALUES($1,'iex','split',$2,'{}')",[settings.benchmark,session]);
+  const jobs=await Promise.all([queueScheduledEvaluation(db,reviewer,{now}),queueScheduledEvaluation(other,reviewer,{origin:'scheduled',now})]);
+  assert.equal(jobs[0].id,jobs[1].id);
+  assert.equal(jobs.filter(job=>job.queued).length,1);
+  assert.equal((await dispatchScheduledEvaluations(db,now)).queued,0);
+  const id=jobs[0].id;
+  await assert.rejects(advanceScheduledEvaluation(other,outsider,id,options),{code:'EVALUATION_NOT_FOUND'});
+
+  const first=new DurableWorkflowRunner(createPostgresWorkflowStore(db),[scheduledEvaluationDefinition],scheduledEvaluationHandlers(db,options));
+  assert.equal(await first.tick(id),true);
+  await advanceScheduledEvaluation(other,reviewer,id,{load:()=>assert.fail('Must reuse pinned dataset after restart')});
+  const completed=(await inspectScheduledEvaluations(db,reviewer)).runs[0];
+  assert.equal(completed.status,'completed');
+  assert.equal(completed.result.status,'complete');
+  const {rows}=await db.query('SELECT payload FROM lab_backtest_batches WHERE id=$1',[completed.result.id]);
+  assert.deepEqual(rows[0].payload.configuration.strategies,['momentum']);
+  assert.equal(rows[0].payload.configuration.queries[0].end,session);
+  assert.equal(rows[0].payload.datasetId,completed.result.datasetId);
+  assert.equal(rows[0].payload.rows.length,1);
+
+  await saveScheduledEvaluation(db,reviewer,{...settings,strategy:'trend'});
+  const retired=await queueScheduledEvaluation(db,reviewer,{now});
+  assert.equal(await first.tick(retired.id),true);
+  await reviewStrategy(db,{tenantId,actorId:reviewer.id,id:'trend',version:'1.0.0',to:'retired',evidence:'Retired before publication'});
+  await advanceScheduledEvaluation(other,reviewer,retired.id,options);
+  const blocked=(await inspectScheduledEvaluations(db,reviewer)).runs.find(run=>run.id===retired.id);
+  assert.deepEqual(blocked.result,{status:'blocked',reason:'STRATEGY_APPROVAL_CHANGED'});
+  await saveScheduledEvaluation(db,reviewer,{...settings,strategy:'trend',enabled:false});
+  assert.equal((await inspectScheduledEvaluations(db,reviewer)).settings.enabled,false);
+  assert.equal(reads,2);
+ }finally{await Promise.all([db.close(),other.close()])}
+});
