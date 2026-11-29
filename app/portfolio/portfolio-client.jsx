@@ -51,7 +51,11 @@ export default function PortfolioClient({offline}){
   <h1>Shared-capital portfolio</h1>
   <p className="muted">Models a $100,000 portfolio with 10 bps slippage per side. Imported raw datasets can include splits and cash dividends.</p>
   <section className="panel">
-   {!offline&&<label>Dataset<select value={importing?'import':'iex'} onChange={event=>setImporting(event.target.value==='import')}>
+   {!offline&&<label>Dataset<select value={importing?'import':'iex'} onChange={event=>{
+    const useImport=event.target.value==='import';
+    setImporting(useImport);
+    if(!useImport&&strategySpecs.find(spec=>spec.id===strategy)?.requiredEvidence)setStrategy('momentum');
+   }}>
     <option value="iex">Hosted IEX history</option><option value="import">Import point-in-time dataset</option>
    </select></label>}
    {importing?<label>Research dataset JSON<input type="file" accept=".json,application/json" onChange={readDataset}/></label>:<>
@@ -63,7 +67,7 @@ export default function PortfolioClient({offline}){
    </>}
    <div className="fields">
     <label>Strategy<select value={strategy} onChange={event=>setStrategy(event.target.value)}>
-     {strategySpecs.filter(s=>s.id!=='benchmark').map(s=><option value={s.id} key={s.id}>{s.id}</option>)}
+     {strategySpecs.filter(s=>s.id!=='benchmark'&&(importing||!s.requiredEvidence)).map(s=><option value={s.id} key={s.id}>{s.id}</option>)}
     </select></label>
     <label>Maximum positions<input type="number" min="1" max="8" value={maxPositions} onChange={event=>setMaxPositions(+event.target.value)}/></label>
     <label>Maximum entry allocation (%)<input type="number" min="0.01" max="100" step="0.01" value={allocation} onChange={event=>setAllocation(+event.target.value)}/></label>
@@ -101,6 +105,7 @@ function PortfolioResult({result,replay,busy}){
    <h2>{result.experiment?'First validation window':'Portfolio equity'}</h2>
    <p className="muted">{result.source.source}{result.source.calendar&&<> · {result.source.calendar} · Dataset as of {result.source.asOf.slice(0,10)}</>}</p>
    <svg viewBox="0 0 800 210" role="img" aria-label="Simulated portfolio equity"><g transform="translate(10 0)">{series.map((item,i)=><polyline key={item.label} points={line(item.equity,'value',low,high)} fill="none" stroke={colors[i]} strokeWidth="2"/>)}</g></svg>
+   {run.missingEvidence?.length>0&&<p>Missing eligible point-in-time evidence for {run.missingEvidence.join(', ')}.</p>}
    <p>{orderCount} next-open attempts · {tradeCount} fills · {run.openPositions.length} open positions</p>
    <p>Ending exposure {(run.equity.at(-1).exposure*100).toFixed(1)}% · {run.costBps} bps slippage · {run.execution.spreadBps} bps spread · {fmt(run.execution.commission)} commission</p>
    {result.id&&<a href={'/api/batches?id='+result.id} download>Export saved run</a>}
@@ -121,7 +126,7 @@ function PortfolioResult({result,replay,busy}){
   <section className="panel">
    <h2>Trade journal</h2>{tradeCount>run.trades.length&&<p>Showing the latest {run.trades.length} of {tradeCount} fills.</p>}<div className="scroll"><table>
     <thead><tr>{['Date','Symbol','Side','Shares','Price','Cash'].map(key=><th key={key}>{key}</th>)}</tr></thead>
-    <tbody>{run.trades.map((t,i)=><tr key={i}><td>{t.date}</td><td>{t.symbol}</td><td>{t.side}</td><td>{t.shares}</td><td>{fmt(t.price)}</td><td>{fmt(t.cash)}</td></tr>)}</tbody>
+    <tbody>{run.trades.map((t,i)=><tr key={i}><td>{t.date}</td><td>{t.symbol}{t.sourceRef&&<><br/><small>{t.sourceRef}</small></>}</td><td>{t.side}</td><td>{t.shares}</td><td>{fmt(t.price)}</td><td>{fmt(t.cash)}</td></tr>)}</tbody>
    </table></div>
   </section>
   {run.corporateActions.length>0&&<section className="panel">
