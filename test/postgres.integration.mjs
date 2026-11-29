@@ -231,13 +231,27 @@ test('market worker retries gaps, advances both watched symbols and never duplic
    return {symbol,feed:'iex',adjustment:'split',bars:(incomplete&&symbol===second?days.slice(0,2):days).map(date=>({date,open:100,high:102,low:99,close:101,volume:1000}))};
   };
   const options={now,loadCalendar,loadBars};
-  assert.deepEqual(await syncMarket(db,options),{inspected:2,advanced:1,errors:1,failures:[{symbol:second,reason:'INCOMPLETE_COVERAGE'}]});
+  const failed=await syncMarket(db,options);
+  assert.deepEqual(failed,{workflowId:'market-ingestion-2024-01-05',status:'running',failures:[{symbol:second,reason:'INCOMPLETE_COVERAGE'}]});
   const issue=await db.query('SELECT last_error,last_session::text FROM lab_market_watch WHERE symbol=$1',[second]);
   assert.deepEqual(issue.rows,[{last_error:'INCOMPLETE_COVERAGE',last_session:'2023-12-29'}]);
-  incomplete=false;
-  assert.equal((await syncMarket(db,options)).advanced,1);
+  const {createPostgresWorkflowStore}=await import('@accelerate/messaging/workflows/postgres');
+  const worker=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+  try{
+   assert.equal((await syncMarket(worker,options)).status,'running');
+   assert.equal(requests,2);
+   // Move the persisted retry clock forward without sleeping in CI.
+   await createPostgresWorkflowStore(worker).update(failed.workflowId,(state,now)=>{
+    const step=Object.values(state.steps)[0];
+    assert.equal(step.phase,'ready');
+    step.at=now;
+   });
+   incomplete=false;
+   const resumed=await syncMarket(worker,{...options,now:new Date('2024-01-06T16:00:00Z'),resumeOnly:true});
+   assert.deepEqual(resumed,{workflowId:failed.workflowId,status:'completed',failures:[]});
+  }finally{await worker.close();}
   assert.equal((await db.query('SELECT last_error FROM lab_market_watch WHERE symbol=$1',[second])).rows[0].last_error,null);
-  assert.equal((await syncMarket(db,options)).advanced,0);
+  assert.equal((await syncMarket(db,options)).status,'completed');
   assert.equal(requests,3);
   const rows=(await db.query("SELECT symbol,count(*)::int AS bars,max(session_date)::text AS last FROM lab_daily_bars WHERE symbol IN ($1,$2) GROUP BY symbol ORDER BY symbol",[first,second])).rows;
   assert.deepEqual(rows,[{symbol:first,bars:3,last:'2024-01-04'},{symbol:second,bars:3,last:'2024-01-04'}]);

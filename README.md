@@ -237,3 +237,12 @@ the last available raw Alpaca IEX minute close from the final 30 minutes of regu
 trading. Missing prices for held symbols defer publication. The immutable point records
 its timestamps and price source, shares the portfolio history and export, and leaves
 intraday risk marks alone. Apply `lab-paper-close-valuations/1` before deployment.
+
+### Durable incremental ingestion
+
+The signed market cron starts one Accelerate workflow for the UTC cutoff date, with
+at most two watched symbols. The workflow pins the cutoff and the starting checkpoints.
+After an interrupted or incomplete batch, the next market trigger or the research cron
+can resume it. A resumed batch skips symbols whose checkpoints already advanced.
+The market dashboard shows sanitized provider or coverage failures. For verification,
+match the cron audit event to the persisted workflow, its history and the market checkpoints.
