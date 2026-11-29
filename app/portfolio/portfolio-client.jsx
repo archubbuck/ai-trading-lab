@@ -11,6 +11,7 @@ export default function PortfolioClient({offline}){
  const [spread,setSpread]=useState(0),[commission,setCommission]=useState(0),[volume,setVolume]=useState('');
  const [symbols,setSymbols]=useState('AAPL,MSFT,SPY'),[start,setStart]=useState('2022-01-01'),[end,setEnd]=useState('2025-12-31');
  const [strategy,setStrategy]=useState('momentum'),[validate,setValidate]=useState(false),[maxPositions,setMaxPositions]=useState(5);
+ const [allocation,setAllocation]=useState(10),[reserve,setReserve]=useState(20);
  const [busy,setBusy]=useState(false),[result,setResult]=useState(null),[error,setError]=useState('');
  const [queued,setQueued]=useState(null);
 
@@ -32,7 +33,7 @@ export default function PortfolioClient({offline}){
   if(!queue)setResult(null);
   const body={
    ...(importing?{dataset}:{symbols:symbols.split(',').map(s=>s.trim()).filter(Boolean),start,end,benchmarkSymbol:'SPY'}),
-   strategies:[strategy],capital:100000,costBps:10,maxPositions,validate,seed,
+   strategies:[strategy],capital:100000,costBps:10,maxPositions,validate,seed,allocation:allocation/100,cashReserve:reserve/100,
    execution:{spreadBps:spread,commission,participation:volume===''?null:Number(volume)/100}
   };
   try{
@@ -48,7 +49,7 @@ export default function PortfolioClient({offline}){
  return <main>
   <a href={offline?'/':'/batches'}>{offline?'← Research home':'← Batch research'}</a>
   <h1>Shared-capital portfolio</h1>
-  <p className="muted">Models a $100,000 portfolio with a 10% entry allocation, a 20% cash reserve, and 10 bps slippage per side. Imported raw datasets can include splits and cash dividends.</p>
+  <p className="muted">Models a $100,000 portfolio with 10 bps slippage per side. Imported raw datasets can include splits and cash dividends.</p>
   <section className="panel">
    {!offline&&<label>Dataset<select value={importing?'import':'iex'} onChange={event=>setImporting(event.target.value==='import')}>
     <option value="iex">Hosted IEX history</option><option value="import">Import point-in-time dataset</option>
@@ -65,6 +66,8 @@ export default function PortfolioClient({offline}){
      {strategySpecs.filter(s=>s.id!=='benchmark').map(s=><option value={s.id} key={s.id}>{s.id}</option>)}
     </select></label>
     <label>Maximum positions<input type="number" min="1" max="8" value={maxPositions} onChange={event=>setMaxPositions(+event.target.value)}/></label>
+    <label>Maximum entry allocation (%)<input type="number" min="0.01" max="100" step="0.01" value={allocation} onChange={event=>setAllocation(+event.target.value)}/></label>
+    <label>Cash reserve (%)<input type="number" min="0" max="99.99" step="0.01" value={reserve} onChange={event=>setReserve(+event.target.value)}/></label>
     <label>Full spread (bps)<input type="number" min="0" max="200" value={spread} onChange={event=>setSpread(+event.target.value)}/></label>
     <label>Commission per fill ($)<input type="number" min="0" max="100" step="0.01" value={commission} onChange={event=>setCommission(+event.target.value)}/></label>
     <label>Control seed<input type="number" min="1" max="4294967295" step="1" value={seed} onChange={event=>setSeed(+event.target.value)}/></label>
