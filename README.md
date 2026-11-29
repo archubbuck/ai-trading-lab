@@ -222,3 +222,18 @@ A signed-in strategy reviewer can configure a watched symbol, a separate watched
 The worker pins the session cutoff, strategy definition hash and historical dataset. It evaluates the fixed rule with the same chronological validation and separate holdout used by comparative evaluations. Another worker can resume from the saved dataset without a provider request. Retiring a version prevents publication of in-progress evidence. Disable the schedule to stop new automatic jobs. Existing evidence remains available.
 
 Automatic dispatch requires both `LAB_RESEARCH_CRON_ENABLED=1` and `LAB_SCHEDULED_EVALUATIONS_ENABLED=1` in production, plus an enabled tenant configuration. The existing research cron queues at most four tenant evaluations per invocation. It does not place orders. The workflow generates research evidence only. Apply `lab-scheduled-evaluations/1` and the restricted runtime grant before deploying.
+
+### End-of-day paper portfolio valuation
+
+A risk administrator can opt an internal simulated portfolio in from `/paper-books`.
+Production requires `LAB_PAPER_CLOSE_VALUATIONS_ENABLED=1` and the existing research
+cron settings. Each tick attempts at most four eligible books for the latest settled
+exchange session. It skips holidays, uses the calendar's actual closing time on short
+sessions, and retries missing data for that session on a subsequent tick. Broker-mapped
+books are excluded pending verification of broker fill completeness.
+
+Closing equity uses the ledger's cash and whole-share positions as of the close, with
+the last available raw Alpaca IEX minute close from the final 30 minutes of regular
+trading. Missing prices for held symbols defer publication. The immutable point records
+its timestamps and price source, shares the portfolio history and export, and leaves
+intraday risk marks alone. Apply `lab-paper-close-valuations/1` before deployment.

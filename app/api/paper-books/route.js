@@ -1,3 +1,4 @@
+import {closeValuationCronEnabled,setCloseValuationSchedule} from '../../../lib/paper-close-valuations.mjs';
 import {access,forbidden} from '../../../lib/access.mjs';
 import {runtimeDb} from '../../../lib/db.mjs';
 import {createPaperBook,reconcilePaperBook,reversePaperFill,setPaperHalt} from '../../../lib/paper-store.mjs';
@@ -23,7 +24,7 @@ export async function GET(req){
  if(!id){const books=(await db.query('SELECT id,name,halted,created_at FROM lab_paper_books WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 50',[subject.tenantId])).rows;return reply({books,capabilities,externalExecution:false})}
  if(!uuid(id))return reply({error:'Invalid portfolio'},400);
  const detail=await db.transaction(async tx=>{
- const book=(await tx.query('SELECT id,name,halted,created_at FROM lab_paper_books WHERE tenant_id=$1 AND id=$2 FOR SHARE',[subject.tenantId,id])).rows[0];
+ const book=(await tx.query('SELECT id,name,halted,created_at,close_valuation_since,close_valuation_attempted_at,close_valuation_status FROM lab_paper_books WHERE tenant_id=$1 AND id=$2 FOR SHARE',[subject.tenantId,id])).rows[0];
  if(!book)return null;
  const positions=(await tx.query('SELECT symbol,shares::text,cost_minor::text FROM lab_paper_positions WHERE book_id=$1 ORDER BY symbol',[id])).rows;
  const orders=(await tx.query(`
@@ -48,7 +49,7 @@ export async function GET(req){
  const halts=(await tx.query('SELECT actor_id,halted,reason,occurred_at FROM lab_paper_halt_events WHERE book_id=$1 ORDER BY occurred_at DESC,id LIMIT 50',[id])).rows;
  const valuations=await portfolioValuations(tx,{tenantId:subject.tenantId,bookId:id});
  const valuationStatus=quoteSnapshotStatus(valuations.at(-1),cash,positions);
- return {book,positions,orders,fills,marks,events,halts,valuations,valuationStatus,capabilities,cashMinor:cash,externalExecution:false};
+ return {book,positions,orders,fills,marks,events,halts,valuations,valuationStatus,closeValuationAutomatic:closeValuationCronEnabled()&&process.env.LAB_RESEARCH_CRON_ENABLED==='1',capabilities,cashMinor:cash,externalExecution:false};
  });
  return detail?reply(detail):reply({error:'Not found'},404);
  }catch{return reply({error:'Portfolio storage unavailable'},503)}
@@ -58,7 +59,7 @@ export async function POST(req){
  const raw=await req.text();if(raw.length>8000)return reply({error:'Payload too large'},413);
  const input=JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))return reply({error:'Invalid request'},400);
- const permission=({create:'risk.manage',halt:'risk.manage',reconcile:'risk.manage',mark:'risk.manage',reverse:'risk.manage',propose:'paper.execute',decide:'risk.manage',simulate:'paper.execute'})[input.action];
+ const permission=({create:'risk.manage',halt:'risk.manage',reconcile:'risk.manage',mark:'risk.manage',scheduleClose:'risk.manage',reverse:'risk.manage',propose:'paper.execute',decide:'risk.manage',simulate:'paper.execute'})[input.action];
  if(!permission)return reply({error:'Unsupported action'},400);
  const subject=await access(req,permission);if(!subject||subject.local)return forbidden();
  const db=runtimeDb();
@@ -68,6 +69,8 @@ export async function POST(req){
  if(input.action==='halt')return reply(await setPaperHalt(db,{...scope,halted:input.halted,reason:input.reason}));
  if(input.action==='reconcile')return reply(await reconcilePaperBook(db,scope));
  if(input.action==='reverse')return reply(await reversePaperFill(db,{...scope,fillId:input.fillId,reason:input.reason}));
+ if(input.action==='scheduleClose')return audited('paper.valuation.schedule',subject,async()=>
+  reply(await setCloseValuationSchedule(db,scope,input.enabled)),{db});
  if(input.action==='mark'){
   const outcome=await markPaperBook(db,scope);
   return reply(outcome,outcome.marked?200:409);
