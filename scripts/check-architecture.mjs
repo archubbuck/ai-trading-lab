@@ -7,7 +7,7 @@ import ts from 'typescript';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const pure=new Set([
  'lib/analytics.mjs','lib/benchmark-controls.mjs','lib/catalog-evaluation.mjs','lib/engine.mjs','lib/paper-accounting.mjs',
- 'lib/paper-risk.mjs','lib/portfolio-engine.mjs','lib/portfolio-ranking.mjs','lib/research-universe.mjs','lib/strategy-specs.mjs','lib/walk-forward.mjs'
+ 'lib/paper-risk.mjs','lib/point-in-time-inputs.mjs','lib/portfolio-engine.mjs','lib/portfolio-ranking.mjs','lib/research-universe.mjs','lib/strategy-specs.mjs','lib/walk-forward.mjs'
 ]);
 const manifest=JSON.parse(await readFile(resolve(root,'package.json'),'utf8'));
 const families=new Set(Object.keys(catalog.families));

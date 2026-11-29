@@ -50,7 +50,8 @@ export async function POST(req){
     'Benchmark must cover the supplied exchange calendar','Version 1 requires raw security bars and a declared benchmark series','Total-return benchmarks require a named source','Choose a seed between 1 and 4294967295.',
     'Portfolio ranking requires at least two securities','Sector rotation requires distinct sector ETF symbols',
     'Sector rotation requires supported sector ETFs','Internal bar strength requires valid OHLC bars','Invalid raw bar range',
-    'Document dataset and calendar provenance','Invalid or overlapping history','Unverifiable corporate action','Missing bar for an eligible security'];
+    'Invalid point-in-time evidence','Invalid filing facts','Invalid earnings release evidence',
+    'Strategy requires imported point-in-time evidence','Document dataset and calendar provenance','Invalid or overlapping history','Unverifiable corporate action','Missing bar for an eligible security'];
    return respond({error:explain.includes(original)?original:'Portfolio run failed. Check the dataset, execution settings and session coverage.'},400);
   }
  });
