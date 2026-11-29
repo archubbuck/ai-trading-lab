@@ -86,5 +86,18 @@ test('account UUID lookup uses only the pinned paper account API and requires th
  }),/Paper-only/);
  await assert.rejects(resolvePaperAccountId({
   env:{...lookupEnv,ALPACA_PAPER_ACCOUNT_ID:'PA_OTHER'},transport
- }),/verification failed/);
+ }),{code:'PAPER_ACCOUNT_MISMATCH'});
+});
+
+test('account diagnostics distinguish credential and broker failures without exposing provider details',async()=>{
+ const lookupEnv={...env,ALPACA_PAPER_ACCOUNT_ID:'PA_FIXTURE'};
+ const lookup=send=>resolvePaperAccountId({env:lookupEnv,transport:{send}});
+ await assert.rejects(lookup(async()=>({status:401,body:{message:'provider details'}})),{
+  code:'PAPER_CREDENTIALS_REJECTED',message:'Paper account verification failed'
+ });
+ await assert.rejects(lookup(async()=>({status:503})),{code:'PAPER_BROKER_RESPONSE_ERROR'});
+ await assert.rejects(lookup(async()=>({status:200,body:{...account,trading_blocked:true}})),{code:'PAPER_ACCOUNT_RESTRICTED'});
+ await assert.rejects(lookup(async()=>{throw Error('provider details')}),{
+  code:'PAPER_BROKER_UNREACHABLE',message:'Paper account verification failed'
+ });
 });
