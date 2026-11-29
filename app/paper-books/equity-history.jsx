@@ -42,16 +42,16 @@ export default function EquityHistory({valuations,status}){
  const first=valuations.find(p=>p.benchmark_minor!==null);
  const matchedEnd=valuations.findLast(p=>p.benchmark_minor!==null);
  const comparison=first&&first!==matchedEnd;
- const labels={current:'Latest sampled valuation',stale:'Stale quotes', 'holdings-changed':'Holdings changed since this valuation'};
+ const labels={current:'Latest sampled valuation',stale:'Stale quotes', 'holdings-changed':'Holdings changed since this valuation','session-close':'End-of-day valuation'};
  const gross=BigInt(latest.equity_minor)-BigInt(latest.cash_minor);
  const invested=(100*Number(gross)/Number(latest.equity_minor)).toFixed(1);
  return <section className="panel">
   <h2>Equity and exposure</h2>
   <p role="status">{labels[status]} · {stamp(latest.observed_at)} · {usd(latest.equity_minor)} equity · {usd(gross)} invested ({invested}%)</p>
-  <p className="muted">Observed IEX midpoint samples. Cash and positions below reflect the current ledger.</p>
+  <p className="muted">{latest.price_source?'End-of-day prices use the last available raw IEX minute bars within the final 30 minutes of the session.':'Intraday prices use IEX quote midpoints.'} Cash and positions below reflect the current ledger.</p>
   {valuations.length>1&&<canvas ref={canvas} width={720} height={160} style={{width:'100%',height:'auto'}} role="img" aria-label="Sampled equity return and SPY price return when available"/>}
-  {comparison?<p>{stamp(first.observed_at)} – {stamp(matchedEnd.observed_at)} · Portfolio {percent(matchedEnd.equity_minor,first.equity_minor).toFixed(2)}% · SPY {percent(matchedEnd.benchmark_minor,first.benchmark_minor).toFixed(2)}% price return</p>:<p>SPY comparison requires two matched quote samples.</p>}
-  {latest.positions.length>0&&<table><thead><tr><th>Sampled holding</th><th>Market value</th><th>Weight</th><th>Quote time</th></tr></thead><tbody>
+  {comparison?<p>{stamp(first.observed_at)} – {stamp(matchedEnd.observed_at)} · Portfolio {percent(matchedEnd.equity_minor,first.equity_minor).toFixed(2)}% · SPY {percent(matchedEnd.benchmark_minor,first.benchmark_minor).toFixed(2)}% price return</p>:<p>SPY comparison requires two matched price samples.</p>}
+  {latest.positions.length>0&&<table><thead><tr><th>Sampled holding</th><th>Market value</th><th>Weight</th><th>Price time</th></tr></thead><tbody>
    {latest.positions.map(position=><tr key={position.symbol}><td>{position.symbol}</td><td>{usd(position.valueMinor)}</td><td>{(100*Number(position.valueMinor)/Number(latest.equity_minor)).toFixed(1)}%</td><td>{stamp(position.quoteAt)}</td></tr>)}
   </tbody></table>}
  </section>

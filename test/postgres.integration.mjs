@@ -1264,3 +1264,72 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
   assert.equal(reads,2);
  }finally{await Promise.all([db.close(),other.close()])}
 });
+
+import {closeValuationCronEnabled,setCloseValuationSchedule,tickCloseValuations} from '../lib/paper-close-valuations.mjs';
+test('end-of-day valuation retries missing prices and values the reconciled ledger as of an early close',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ const otherDb=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
+ try{
+  await migrateLab(db);
+  const tenantId='closing-'+crypto.randomUUID(),otherTenant=tenantId+'-other';
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1),($2,$2)',[tenantId,otherTenant]);
+  const opened=new Date('2024-11-29T14:35:00Z');
+  const book=await createPaperBook(db,{tenantId,name:'Early close',capital:'10000.00',now:opened});
+  const untouched=await createPaperBook(db,{tenantId:otherTenant,name:'Opted out',capital:'500.00',now:opened});
+  const scope={tenantId,bookId:book.id};
+  await assert.rejects(setCloseValuationSchedule(db,{...scope,tenantId:otherTenant},true));
+  assert.equal(closeValuationCronEnabled({VERCEL_ENV:'preview',LAB_PAPER_CLOSE_VALUATIONS_ENABLED:'1'}),false);
+  assert.equal(closeValuationCronEnabled({VERCEL_ENV:'production'}),false);
+  assert.deepEqual(await tickCloseValuations(db,{loadCalendar:async()=>assert.fail('Opted-out books must not fetch')}),{inspected:0,recorded:0,waiting:0,errors:0});
+  await setCloseValuationSchedule(db,scope,true);
+  await db.query('UPDATE lab_paper_books SET created_at=$2 WHERE id=ANY($1::text[])',[[book.id,untouched.id],opened]);
+  await db.query('UPDATE lab_paper_books SET close_valuation_since=$2 WHERE id=$1',[book.id,opened]);
+  await setPaperHalt(db,{...scope,actorId:'operator',halted:false,reason:'Fixture'});
+  const buy={symbol:'AAPL',side:'buy',shares:10,price:'100.00'};
+  await recordSimulatedFill(db,{...scope,fill:{...buy,id:'before',effectiveAt:'2024-11-29T15:00:00.000Z'}});
+  await recordSimulatedFill(db,{...scope,fill:{...buy,id:'reversed',effectiveAt:'2024-11-29T15:30:00.000Z'}});
+  await setPaperHalt(db,{...scope,actorId:'operator',halted:true,reason:'Fixture'});
+  await reversePaperFill(db,{...scope,fillId:'reversed',actorId:'operator',reason:'Before close',now:new Date('2024-11-29T17:59:00Z')});
+  await setPaperHalt(db,{...scope,actorId:'operator',halted:false,reason:'Fixture'});
+  await recordSimulatedFill(db,{...scope,fill:{...buy,id:'after',effectiveAt:'2024-12-02T15:00:00.000Z'}});
+  await setPaperHalt(db,{...scope,actorId:'operator',halted:true,reason:'Fixture'});
+  await reversePaperFill(db,{...scope,fillId:'after',actorId:'operator',reason:'After close',now:new Date('2024-12-02T16:00:00Z')});
+  await reversePaperFill(db,{...scope,fillId:'before',actorId:'operator',reason:'After close',now:new Date('2024-12-02T16:05:00Z')});
+  const calendar=async()=>[{date:'2024-11-29',open:'09:30',close:'13:00'}];
+  const bar=(t,c)=>({t,c});
+  const spy=bar('2024-11-29T17:58:00Z',500);
+  const options={now:new Date('2024-11-30T03:00:00Z'),loadCalendar:calendar,
+   loadBars:async(_db,symbols,window)=>{
+    assert.deepEqual(symbols,['AAPL','SPY']);
+    assert.deepEqual(window,{start:'2024-11-29T17:30:00.000Z',end:'2024-11-29T17:59:59.999Z'});
+    return {bars:{SPY:[spy]},next_page_token:null};
+   }};
+  assert.equal((await tickCloseValuations(db,{...options,now:new Date('2024-11-29T18:14:00Z'),loadBars:async()=>assert.fail('Before provider delay')})).inspected,0);
+  assert.equal((await tickCloseValuations(db,options)).waiting,1);
+  assert.deepEqual(await portfolioValuations(db,scope),[]);
+  const loads=[];
+  const recovery={...options,now:new Date('2024-11-30T03:30:00Z'),loadBars:async()=>{
+   loads.push(true);
+   return {bars:{AAPL:[bar('2024-11-29T17:59:00Z',110),bar('2024-11-29T17:53:00Z',109)],SPY:[spy]},next_page_token:null};
+  }};
+  const outcomes=await Promise.all([tickCloseValuations(otherDb,recovery),tickCloseValuations(db,recovery)]);
+  assert.equal(outcomes.reduce((sum,outcome)=>sum+outcome.recorded,0),1);
+  assert.equal(loads.length,1);
+  const [point]=await portfolioValuations(db,scope);
+  assert.equal(point.cash_minor,'900000');
+  assert.equal(point.equity_minor,'1010000');
+  assert.equal(point.benchmark_minor,'50000');
+  assert.equal(point.session_date,'2024-11-29');
+  assert.equal(point.observed_at.toISOString(),'2024-11-29T18:00:00.000Z');
+  assert.equal(point.price_source,'alpaca:iex:raw:1min');
+  assert.ok(point.recorded_at);
+  assert.deepEqual(point.positions,[{symbol:'AAPL',shares:'10',valueMinor:'110000',quoteAt:'2024-11-29T17:59:00.000Z'}]);
+  assert.equal(quoteSnapshotStatus(point,'900000',[{symbol:'AAPL',shares:'10'}],new Date('2024-11-29T18:00:30Z')),'session-close');
+  assert.deepEqual(await portfolioValuations(db,{tenantId:otherTenant,bookId:book.id}),[]);
+  assert.deepEqual(await portfolioValuations(db,{tenantId:otherTenant,bookId:untouched.id}),[]);
+  assert.equal((await db.query('SELECT 1 FROM lab_paper_risk_marks WHERE book_id=$1',[book.id])).rowCount,0);
+  assert.equal((await tickCloseValuations(db,recovery)).inspected,0);
+  await setCloseValuationSchedule(db,scope,false);
+  assert.equal((await tickCloseValuations(db,{loadCalendar:async()=>assert.fail('Paused books must not fetch')})).inspected,0);
+ }finally{await Promise.all([db.close(),otherDb.close()]);}
+});
