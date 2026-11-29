@@ -1007,3 +1007,79 @@ test('mapped paper broker reconciliation serializes requests, records drift and 
    error=>error.cause?.message.includes('append-only'));
  }finally{await Promise.all([db.close(),other.close()])}
 });
+
+import { linkPaperBrokerOrder,syncPaperBrokerFills,cancelLinkedPaperOrder } from '../lib/paper-external-orders.mjs';
+import { paperIntentIdentity } from '../lib/alpaca-paper.mjs';
+
+test('linked paper orders post partial executions once and recover a cancelled order without resending',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const worker=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='external-'+crypto.randomUUID();
+ const accountId=crypto.randomUUID();
+ const brokerId=crypto.randomUUID();
+ const orderId='approved-print';
+ const terms={symbol:'AAPL',side:'buy',shares:5,limitPrice:'100.00'};
+ const clock=()=>new Date('2047-02-04T14:15:00Z');
+ const submittedAt='2047-02-04T14:00:00.000Z';
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  const book=await createPaperBook(db,{tenantId,name:'Paper settlement',capital:'1000.00',now:new Date('2047-02-04T13:00:00Z')});
+  const scope={bookId:book.id,tenantId,orderId};
+  await mapPaperBrokerAccount(db,{tenantId,bookId:book.id,accountId});
+  await db.query("INSERT INTO lab_paper_orders(book_id,id,fingerprint,payload,proposed_by,state) VALUES($1,$2,'fixture',$3::jsonb,'author','proposed')",
+   [book.id,orderId,JSON.stringify(terms)]);
+  const clientId=paperClientOrderId(book.id,orderId);
+  const remoteBase={id:brokerId,clientOrderId:clientId,symbol:'AAPL',side:'buy',quantity:'5',limitPrice:'100.00',submittedAt};
+  let remote={...remoteBase,status:'partially_filled',filledQuantity:'2.000'};
+  const first={activityType:'FILL',id:'exec-1',orderId:brokerId,symbol:'AAPL',side:'buy',price:'98.10',
+    quantity:'2',cumulativeQuantity:'2',transactionTime:'2047-02-04T14:05:00.123456Z'};
+  const next={...first,id:'exec-2',price:'99.00',quantity:'1',cumulativeQuantity:'3',transactionTime:'2047-02-04T14:06:00.000Z'};
+  let activities=[first];
+  const observer={async lookup(client,expected){assert.equal(client,clientId);assert.equal(expected,accountId);return remote},
+    async fills(id,after,expected){assert.equal(id,brokerId);assert.equal(after,submittedAt);assert.equal(expected,accountId);return activities}};
+  await assert.rejects(linkPaperBrokerOrder(db,scope,{observer}),{code:'INDEPENDENT_APPROVAL_REQUIRED'});
+  await decideOrder(db,{bookId:book.id,tenantId,actorId:'reviewer',id:orderId,decision:'approved',reason:'Independent fixture'});
+  await assert.rejects(linkPaperBrokerOrder(db,scope,{observer}),{code:'BROKER_SUBMISSION_INTENT_REQUIRED'});
+  const intent=paperIntentIdentity(accountId,clientId,terms);
+  await db.query('INSERT INTO lab_paper_broker_intents(key,fingerprint) VALUES($1,$2)',[intent.key,intent.fingerprint]);
+  assert.deepEqual(await linkPaperBrokerOrder(db,scope,{observer}),{linked:true});
+  await assert.rejects(decideOrder(db,{bookId:book.id,tenantId,actorId:'reviewer',id:orderId,decision:'cancelled',reason:'Attempt local cancel'}),/requires broker cancellation/);
+  activities=[{...first,quantity:'1.5'}];
+  await assert.rejects(syncPaperBrokerFills(db,scope,{observer,clock}),{code:'UNSUPPORTED_BROKER_FILL_QUANTITY'});
+  assert.equal((await db.query('SELECT 1 FROM lab_paper_fills WHERE book_id=$1',[book.id])).rowCount,0);
+  activities=[first];
+  const posted=await Promise.all([syncPaperBrokerFills(db,scope,{observer,clock}),syncPaperBrokerFills(worker,scope,{observer,clock})]);
+  assert.deepEqual(posted.map(result=>result.posted).sort(),[0,1]);
+  remote={...remote,status:'partially_filled',filledQuantity:'3'};
+  activities=[next];
+  await assert.rejects(syncPaperBrokerFills(db,scope,{observer,clock}),{code:'BROKER_FILL_COVERAGE_MISMATCH'});
+  activities=[first,next];
+  assert.equal((await syncPaperBrokerFills(worker,scope,{observer,clock})).posted,1);
+  const ledger=await reconcilePaperBook(db,{bookId:book.id,tenantId});
+  assert.equal(ledger.cash,'704.80');
+  assert.equal(ledger.positions[0].shares,'3');
+  assert.equal(ledger.matched,true);
+  assert.equal(ledger.halted,true);
+  const receipt=(await db.query('SELECT fill_id FROM lab_paper_broker_fills WHERE book_id=$1 LIMIT 1',[book.id])).rows[0];
+  await assert.rejects(reversePaperFill(db,{bookId:book.id,tenantId,actorId:'reviewer',fillId:receipt.fill_id,reason:'Cannot revert broker truth'}),/broker-side/);
+  const journals=await db.query("SELECT 1 FROM accelerate_ledger_journals WHERE book=$1 AND id LIKE 'fill:broker:%'",[book.id]);
+  assert.equal(journals.rowCount,2);
+
+  let cancelCalls=0;
+  const broker={...observer,async cancel(id,expected){
+   assert.equal(id,clientId);assert.equal(expected.brokerOrderId,brokerId);
+   cancelCalls++;
+   throw Error('after sending cancellation');
+  }};
+  const cancellation=await Promise.all([cancelLinkedPaperOrder(db,scope,{broker}),cancelLinkedPaperOrder(worker,scope,{broker})]);
+  assert.ok(cancellation.every(result=>result.status==='unknown'));
+  assert.equal(cancelCalls,1);
+  remote={...remote,status:'canceled'};
+  assert.deepEqual(await cancelLinkedPaperOrder(worker,scope,{broker}),{status:'terminal',brokerStatus:'canceled'});
+  assert.deepEqual(await cancelLinkedPaperOrder(db,scope,{broker}),{status:'terminal',brokerStatus:'canceled'});
+  assert.equal(cancelCalls,1);
+  assert.equal((await syncPaperBrokerFills(db,scope,{observer,clock})).posted,0);
+ }finally{await Promise.all([db.close(),worker.close()])}
+});

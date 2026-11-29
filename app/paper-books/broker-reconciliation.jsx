@@ -26,6 +26,8 @@ async function request(url,options) {
 export default function BrokerReconciliation({bookId,onChecked}) {
   const [data,setData]=useState(null);
   const [error,setError]=useState('');
+  const [orderId,setOrderId]=useState('');
+  const [notice,setNotice]=useState('');
   const [busy,setBusy]=useState(false);
 
   useEffect(()=>{
@@ -35,13 +37,16 @@ export default function BrokerReconciliation({bookId,onChecked}) {
     return ()=>controller.abort();
   },[bookId]);
 
-  async function check() {
+  async function check(action='reconcile') {
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       const {result}=await request(route,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({bookId,requestId:crypto.randomUUID()})});
-      setData(previous=>({...previous,latest:result}));
+        body:JSON.stringify({bookId,action,orderId,requestId:crypto.randomUUID()})});
+      if (action==='reconcile') setData(previous=>({...previous,latest:result}));
+      if (action==='link') setNotice('Verified broker order linked.');
+      if (action==='fills') setNotice(result.posted+' new broker fills recorded.');
       await onChecked();
     } catch(error) { setError(error.message); }
     finally { setBusy(false); }
@@ -51,12 +56,18 @@ export default function BrokerReconciliation({bookId,onChecked}) {
   return <section className="panel">
     <h2>Paper broker reconciliation</h2>
     {error&&<p role="alert">{error}</p>}
+    {notice&&<p role="status">{notice}</p>}
     {data?.latest&&<>
       <p>{statuses[data.latest.status]} · {new Date(data.latest.checkedAt).toLocaleString()}</p>
       {data.latest.reasons.length>0&&<ul>{data.latest.reasons.map(code=><li key={code}>{reasons[code]??code}</li>)}</ul>}
     </>}
     {data?.mapped&&(data.enabled
-      ? <button disabled={busy} onClick={check}>{busy?'Checking…':'Check broker balances'}</button>
+      ? <>
+          <button disabled={busy} onClick={()=>check()}>{busy?'Checking…':'Check broker balances'}</button>
+          <p><label>Internal order ID <input value={orderId} maxLength={96} onChange={event=>setOrderId(event.target.value)}/></label></p>
+          <button disabled={busy||!orderId} onClick={()=>check('link')}>Link approved broker order</button>{' '}
+          <button disabled={busy||!orderId} onClick={()=>check('fills')}>Record broker fills</button>
+        </>
       : <p>Read-only broker access is disabled for this deployment.</p>)}
   </section>;
 }

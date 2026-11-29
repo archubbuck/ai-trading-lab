@@ -23,7 +23,7 @@ test('read-only host verifies the mapped account before fetching broker data',as
  assert.throws(()=>createPaperObserver({env:{...env,VERCEL_ENV:'preview'}}),/reconciliation disabled/);
  await assert.rejects(observer.snapshot('unexpected-account'),/differs/);
  assert.equal(calls,0);
- assert.deepEqual(Object.keys(observer).sort(),['account','snapshot']);
+ assert.deepEqual(Object.keys(observer).sort(),['account','fills','lookup','snapshot']);
  assert.deepEqual(await observer.snapshot(accountId),snapshot);
  assert.equal(calls,3);
 });
@@ -35,4 +35,27 @@ test('reconciliation handles decimal precision, unsupported holdings and open or
  assert.deepEqual(compareBrokerSnapshot(internal,{...snapshot,positions:[{...position,side:'short'}]},accountId),['BROKER_HOLDINGS_UNSUPPORTED']);
  assert.deepEqual(compareBrokerSnapshot(internal,{...snapshot,account:{...snapshot.account,cash:'100.011'}},accountId),['BROKER_CASH_UNSUPPORTED']);
  assert.deepEqual(compareBrokerSnapshot(internal,{...snapshot,positions:[],openOrderCount:1},accountId),['POSITIONS_MISMATCH','BROKER_OPEN_ORDERS_UNRECONCILED']);
+});
+
+test('observer reads matching fill activities without advancing across an incomplete page',async()=>{
+ const orderId='2bf16571-fc1e-4c37-9181-01f1a38b8dce';
+ const start='2047-02-04T14:00:00.000Z';
+ const expected={activity_type:'FILL',id:'activity-1',order_id:orderId,symbol:'AAPL',side:'buy',
+  price:'98.10',qty:'2',cum_qty:'2',transaction_time:'2047-02-04T14:10:00.000Z'};
+ let items=[expected,{...expected,order_id:'another-order'}];
+ const observer=createPaperObserver({env,transport:{async send(req){
+  assert.equal(req.method,'GET');
+  if(req.url==='/v2/account')return {status:200,body:{id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false}};
+  const url=new URL(req.url,PAPER_HOST);
+  assert.equal(url.pathname,'/v2/account/activities/FILL');
+  assert.equal(url.searchParams.get('after'),'2047-02-04T13:59:59.999Z');
+  assert.equal(url.searchParams.get('page_size'),'100');
+  return {status:200,body:items};
+ }}});
+ assert.deepEqual(await observer.fills(orderId,start,accountId),[{
+  activityType:'FILL',id:'activity-1',orderId,symbol:'AAPL',side:'buy',price:'98.10',
+  quantity:'2',cumulativeQuantity:'2',transactionTime:expected.transaction_time
+ }]);
+ items=Array(100).fill(expected);
+ await assert.rejects(observer.fills(orderId,start,accountId),/incomplete/);
 });
