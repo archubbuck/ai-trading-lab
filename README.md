@@ -246,3 +246,16 @@ After an interrupted or incomplete batch, the next market trigger or the researc
 can resume it. A resumed batch skips symbols whose checkpoints already advanced.
 The market dashboard shows sanitized provider or coverage failures. For verification,
 match the cron audit event to the persisted workflow, its history and the market checkpoints.
+
+### Scheduled paper signal review
+
+Scheduled evaluations save a versioned close-time signal alongside the pinned
+research evidence. The signal reports the flat and holding price-rule decisions.
+Holding-age exits stay with the simulator's own position lifecycle. A paper trader
+can open an actionable evaluation, select an internal portfolio and enter a
+quantity and limit price. One proposal is allowed per book, symbol and signal
+session. The next exchange session, current position and strategy approval are
+checked at proposal and simulation time. Independent approval, reconciliation,
+fresh quotes and deterministic execution risk checks still apply. Signal-linked
+orders are excluded from broker dispatch. Existing evaluation artifacts remain
+readable and require a new scheduled evaluation to include signal information.

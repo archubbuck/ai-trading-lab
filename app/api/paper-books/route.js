@@ -1,8 +1,9 @@
+import {paperSignalOrderId,readPaperSignal} from '../../../lib/paper-signal-proposals.mjs';
 import {closeValuationCronEnabled,setCloseValuationSchedule} from '../../../lib/paper-close-valuations.mjs';
 import {access,forbidden} from '../../../lib/access.mjs';
 import {runtimeDb} from '../../../lib/db.mjs';
 import {createPaperBook,reconcilePaperBook,reversePaperFill,setPaperHalt} from '../../../lib/paper-store.mjs';
-import {proposeOrder,decideOrder,simulateApprovedOrder} from '../../../lib/paper-orders.mjs';
+import {proposeFromPaperSignal,proposeOrder,decideOrder,simulateApprovedOrder} from '../../../lib/paper-orders.mjs';
 import {markPaperBook,loadPaperQuotes} from '../../../lib/paper-valuation.mjs';
 import {audited} from '../../../lib/operations.mjs';
 import {portfolioValuations,quoteSnapshotStatus} from '../../../lib/paper-insights.mjs';
@@ -59,7 +60,7 @@ export async function POST(req){
  const raw=await req.text();if(raw.length>8000)return reply({error:'Payload too large'},413);
  const input=JSON.parse(raw);
  if(!input||typeof input!=='object'||Array.isArray(input))return reply({error:'Invalid request'},400);
- const permission=({create:'risk.manage',halt:'risk.manage',reconcile:'risk.manage',mark:'risk.manage',scheduleClose:'risk.manage',reverse:'risk.manage',propose:'paper.execute',decide:'risk.manage',simulate:'paper.execute'})[input.action];
+ const permission=({create:'risk.manage',halt:'risk.manage',reconcile:'risk.manage',mark:'risk.manage',scheduleClose:'risk.manage',reverse:'risk.manage',propose:'paper.execute',proposeSignal:'paper.execute',decide:'risk.manage',simulate:'paper.execute'})[input.action];
  if(!permission)return reply({error:'Unsupported action'},400);
  const subject=await access(req,permission);if(!subject||subject.local)return forbidden();
  const db=runtimeDb();
@@ -75,6 +76,22 @@ export async function POST(req){
   const outcome=await markPaperBook(db,scope);
   return reply(outcome,outcome.marked?200:409);
  }
+ if(input.action==='proposeSignal')return audited('paper.propose',subject,async()=>{
+  const signal=await readPaperSignal(db,scope.tenantId,input.evidenceId);
+  if(!signal)return reply({error:'SIGNAL_NOT_FOUND'},404);
+  const orderId=await paperSignalOrderId(scope.bookId,signal);
+  const book=(await db.query(`
+   SELECT b.halted, o.id AS existing_order, a.book_id IS NOT NULL AS mapped
+   FROM lab_paper_books b LEFT JOIN lab_paper_orders o ON o.book_id=b.id AND o.id=$3
+   LEFT JOIN lab_paper_broker_accounts a ON a.book_id=b.id
+   WHERE b.tenant_id=$1 AND b.id=$2
+  `,[scope.tenantId,scope.bookId,orderId])).rows[0];
+  if(!book)return reply({error:'Not found'},404);
+  if(book.mapped)return reply({error:'SIGNAL_INTERNAL_ONLY'},409);
+  const quotes=book.halted||book.existing_order?{}:await quotesForBook(db,scope,signal.symbol);
+  const outcome=await proposeFromPaperSignal(db,scope,{evidenceId:input.evidenceId,shares:input.shares,limitPrice:input.limitPrice,quotes});
+  return reply(outcome.allowed===false?{...outcome,error:outcome.reason}:outcome,outcome.allowed===false?409:201);
+ },{db});
  if(input.action==='propose')return audited('paper.propose',subject,async()=>{
   const book=(await db.query(`
    SELECT b.halted,o.id AS existing_order FROM lab_paper_books b
