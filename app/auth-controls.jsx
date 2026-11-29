@@ -1,6 +1,22 @@
 'use client';
 import {useAuth,UserButton} from '@clerk/nextjs';
+import Link from 'next/link';
 import {useEffect,useState} from 'react';
+
+const profileAppearance={
+ elements:{
+  userButtonTrigger:'app-profile-trigger',
+  userButtonOuterIdentifier:'app-profile-name',
+  userButtonAvatarBox:'app-profile-avatar'
+ },
+ variables:{
+  colorBackground:'#182225',
+  colorText:'#e5eceb',
+  colorTextSecondary:'#b4c5c1',
+  colorPrimary:'#91d9c2',
+  colorNeutral:'#e5eceb'
+ }
+};
 
 export default function AuthControls(){
  const {isSignedIn,isLoaded,sessionId}=useAuth();
@@ -33,10 +49,13 @@ export default function AuthControls(){
   };
  },[isLoaded,isSignedIn,sessionId]);
 
- return <nav style={{padding:'12px 20px',display:'flex',gap:12,alignItems:'center'}}>
-  {!isLoaded?'Loading…':isSignedIn?<><UserButton/>
-   {access==='denied'&&<span>Trading Lab access is unavailable for this account.</span>}
-   {access==='unverified'&&<span>Could not verify your Trading Lab session.</span>}
-  </>:<a href="/sign-in">Sign in</a>}
- </nav>
+ if(!isLoaded)return <span className="app-account-label" role="status">Checking session</span>;
+ if(!isSignedIn)return <Link className="app-sign-in" href="/sign-in">Sign in</Link>;
+
+ const message=access==='denied'?'Trading Lab access is unavailable for this account.'
+  :access==='unverified'?'Could not verify your Trading Lab session.':'';
+ return <>
+  <UserButton showName appearance={profileAppearance}/>
+  {message&&<span className="app-account-notice" role="status">{message}</span>}
+ </>;
 }
