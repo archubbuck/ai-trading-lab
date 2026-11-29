@@ -1,3 +1,4 @@
+import {evaluationCronEnabled,dispatchScheduledEvaluations,scheduledEvaluationDefinition} from '../../../../lib/scheduled-evaluations.mjs';
 import {pollActivePaperDispatch} from '../../../../lib/paper-dispatch.mjs';
 import {tickDailyReports} from '../../../../lib/daily-reports.mjs';
 import {operationalFlags,audited,operationalLogger} from '../../../../lib/operations.mjs';
@@ -19,7 +20,7 @@ export async function GET(req){
   const db=runtimeDb();if(!db)throw Error('Database required');
   const discovery=discoveryCronEnabled();
   const dispatched=discovery?await discoveryScheduler(db).tick():false;
-  const workflowNames=[...researchWorkflowNames,discoveryDefinition.name];
+  const workflowNames=[...researchWorkflowNames,discoveryDefinition.name,scheduledEvaluationDefinition.name];
   if(researchAiConfig())workflowNames.push(draftDefinition.name);
   const jobs=(await db.query(`
    SELECT id FROM accelerate_workflows
@@ -30,12 +31,14 @@ export async function GET(req){
    ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2
   `,[workflowNames,draftReviewPath])).rows;
   const runner=researchRunner(db);
-  const [outcomes,reportWork,paperPoll]=await Promise.all([
+  const [outcomes,reportWork,paperPoll,evaluations]=await Promise.all([
    Promise.allSettled(jobs.map(j=>advanceResearchJob(runner,j.id))),
    tickDailyReports(db).catch(()=>({queued:0,published:0,failures:1})),
-   pollActivePaperDispatch(db).catch(()=>{logger.warn('Paper polling unavailable');return false})
+   pollActivePaperDispatch(db).catch(()=>{logger.warn('Paper polling unavailable');return false}),
+   evaluationCronEnabled()?dispatchScheduledEvaluations(db).catch(()=>({queued:0,waiting:0,errors:1})):null
   ]);
   if(reportWork.failures)logger.warn('Daily report work incomplete',reportWork);
-  return Response.json({dispatched,paperPoll,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length,reports:reportWork});
+  if(evaluations?.errors)logger.warn('Scheduled evaluation dispatch incomplete',{errors:evaluations.errors});
+  return Response.json({dispatched,paperPoll,evaluations,inspected:jobs.length,advanced:outcomes.filter(x=>x.status==='fulfilled'&&x.value).length,errors:outcomes.filter(x=>x.status==='rejected').length,reports:reportWork});
  }catch{return Response.json({error:'Worker unavailable'},{status:503})}});
 }
