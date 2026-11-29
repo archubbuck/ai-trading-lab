@@ -73,3 +73,6 @@ GRANT SELECT, INSERT, UPDATE ON public.lab_report_preferences TO lab_runtime;
 
 GRANT SELECT, INSERT ON public.lab_paper_broker_intents TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.accelerate_idempotency TO lab_runtime;
+
+GRANT SELECT ON public.lab_paper_broker_accounts TO lab_runtime;
+GRANT SELECT, INSERT ON public.lab_paper_broker_checks TO lab_runtime;

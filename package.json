@@ -14,6 +14,7 @@
     "test:sdk": "node --test test/sdk.integration.mjs",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
     "research:budget": "node --env-file-if-exists=.env.local scripts/research-budget.mjs",
+    "paper:map": "node --env-file-if-exists=.env.local scripts/paper-map.mjs",
     "recovery:check": "node --env-file-if-exists=.env.local scripts/recovery-check.mjs",
     "release:smoke": "node --env-file-if-exists=.env.local scripts/release-smoke.mjs",
     "test:postgres": "node --test test/postgres.integration.mjs",
