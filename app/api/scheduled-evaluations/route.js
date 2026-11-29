@@ -1,3 +1,4 @@
+import {singleAssetSpecs} from '../../../lib/strategy-specs.mjs';
 import { access,forbidden } from '../../../lib/access.mjs';
 import { runtimeDb } from '../../../lib/db.mjs';
 import { audited } from '../../../lib/operations.mjs';
@@ -23,7 +24,7 @@ export async function GET(req) {
       SELECT strategy_id AS id,version FROM lab_strategy_review WHERE tenant_id=$1
         AND state='approved' AND strategy_id<>'benchmark' ORDER BY strategy_id,version
     `,[subject.tenantId]);
-    return json({...dashboard,approved:rows});
+    return json({...dashboard,approved:rows.filter(row=>singleAssetSpecs.some(spec=>spec.id===row.id&&spec.version===row.version))});
   } catch(error) { return failure(error); }
 }
 
