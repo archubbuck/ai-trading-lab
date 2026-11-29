@@ -947,3 +947,63 @@ test('paper submissions use one POST across pools and reconcile an ambiguous out
   assert.equal(submits,4);
  }finally{await Promise.all([db.close(),other.close()])}
 });
+
+import { mapPaperBrokerAccount,readBrokerReconciliation,reconcilePaperBroker } from '../lib/paper-broker-reconciliation.mjs';
+
+test('mapped paper broker reconciliation serializes requests, records drift and keeps the book halted',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const connectionString=process.env.TEST_DATABASE_URL;
+ const db=createPostgresDatabase(new pg.Pool({connectionString}));
+ const other=createPostgresDatabase(new pg.Pool({connectionString}));
+ const tenantId='broker-'+crypto.randomUUID(),foreign='other-'+tenantId,actorId='risk-'+tenantId;
+ const accountId=crypto.randomUUID();
+ const observer={async snapshot(expected){
+  calls++;
+  assert.equal(expected,accountId);
+  if(snapshot instanceof Error)throw snapshot;
+  return snapshot;
+ }};
+ let calls=0;
+ let snapshot={account:{id:accountId,cash:'1000.00',currency:'USD'},positions:[],openOrderCount:0};
+ try{
+  await migrateLab(db);
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES ($1,$1),($2,$2)',[tenantId,foreign]);
+  await db.query('INSERT INTO accelerate_identities(id) VALUES ($1)',[actorId]);
+  const book=await createPaperBook(db,{tenantId,name:'Dedicated paper',capital:'1000.00'});
+  const second=await createPaperBook(db,{tenantId:foreign,name:'Foreign',capital:'1000.00'});
+  const scope={tenantId,bookId:book.id};
+  assert.equal((await readBrokerReconciliation(db,scope)).mapped,false);
+  await assert.rejects(reconcilePaperBroker(db,{...scope,actorId,requestId:crypto.randomUUID()},{observer}),{status:409});
+  assert.equal(calls,0);
+  await mapPaperBrokerAccount(db,{...scope,accountId});
+  await mapPaperBrokerAccount(db,{...scope,accountId});
+  await assert.rejects(mapPaperBrokerAccount(db,{tenantId:foreign,bookId:second.id,accountId}),{status:409});
+  await assert.rejects(readBrokerReconciliation(db,{...scope,tenantId:foreign}),{status:404});
+  await assert.rejects(setPaperHalt(db,{...scope,actorId,halted:false,reason:'Try to resume'}),/cannot resume/);
+
+  const first={...scope,actorId,requestId:crypto.randomUUID()};
+  const checks=await Promise.all([reconcilePaperBroker(db,first,{observer}),reconcilePaperBroker(other,first,{observer})]);
+  assert.deepEqual(checks[0],checks[1]);
+  assert.equal(checks[0].status,'matched');
+  assert.equal(checks[0].halted,true);
+  assert.equal(calls,1);
+
+  // Represent a legacy/imported active book to exercise the emergency halt path.
+  await db.query('UPDATE lab_paper_books SET halted=false WHERE id=$1',[book.id]);
+  snapshot={...snapshot,account:{...snapshot.account,cash:'999.99'}};
+  const drift=await reconcilePaperBroker(other,{...first,requestId:crypto.randomUUID()},{observer});
+  assert.equal(drift.status,'drift');
+  assert.deepEqual(drift.reasons,['CASH_MISMATCH']);
+  assert.equal(drift.halted,true);
+  assert.deepEqual((await readBrokerReconciliation(db,scope)).latest,drift);
+  assert.equal((await db.query('SELECT halted FROM lab_paper_books WHERE id=$1',[book.id])).rows[0].halted,true);
+  snapshot=Error('private remote error must not persist');
+  const failure=await reconcilePaperBroker(db,{...first,requestId:crypto.randomUUID()},{observer});
+  assert.equal(failure.status,'unavailable');
+  assert.deepEqual(failure.reasons,['BROKER_SNAPSHOT_UNAVAILABLE']);
+  const audit=await db.query('SELECT reason FROM lab_paper_halt_events WHERE book_id=$1',[book.id]);
+  assert.equal(audit.rows.length,1);
+  assert.equal((await db.query('SELECT count(*)::int AS count FROM lab_paper_fills WHERE book_id=$1',[book.id])).rows[0].count,0);
+  await assert.rejects(db.query("UPDATE lab_paper_broker_checks SET checks='{}' WHERE book_id=$1",[book.id]),
+   error=>error.cause?.message.includes('append-only'));
+ }finally{await Promise.all([db.close(),other.close()])}
+});
