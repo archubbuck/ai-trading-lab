@@ -195,6 +195,8 @@ The adapter accepts whole-share day limit orders only. Its endpoint is pinned to
 
 ### Read-only paper account reconciliation
 
+If `ALPACA_PAPER_ACCOUNT_ID` already holds the paper account number, a signed-in risk administrator can open `/api/diagnostics/paper?resolveAccountId=1` on production to retrieve the UUID. The lookup requires the account number returned by the paper API to match the configured number. Replace the configured number with that UUID and redeploy to run normal verification.
+
 An operator can map one dedicated Alpaca paper account to one halted portfolio using `npm run paper:map -- TENANT_ID BOOK_UUID` from the migration environment, with `ALPACA_PAPER_ACCOUNT_ID` supplied privately. A mapping is exclusive across tenants. Hosted runtime credentials can read the mapping and append reconciliation receipts but cannot create or change mappings. Apply `lab-paper-broker-reconciliation/1` and its runtime grants first.
 
 The risk administrator's broker check uses the separate production-only `LAB_PAPER_RECONCILIATION_ENABLED=1` flag and the configured Alpaca credential pair. It has only read access to the broker adapter. The account must match the mapping before balances are fetched. Cash and whole-share long equity quantities are compared to the local ledger. Unsupported precision, open orders, missing snapshots and unexplained variances keep the book halted. Reviewing a match never releases the halt. Mapped books cannot resume the internal simulator while the external fill and cancellation flows are unfinished. The review stores a reason code and time, without broker credentials, raw response contents or ledger postings.

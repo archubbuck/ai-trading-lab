@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST } from '../lib/alpaca-paper.mjs';
+import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST, resolvePaperAccountId } from '../lib/alpaca-paper.mjs';
 
 const accountId='4a8b03dc-9c4c-4b69-94e5-3080490783a2';
 const id='2bf16571-fc1e-4c37-9181-01f1a38b8dce';
@@ -66,4 +66,25 @@ test('cancel acknowledges a pending request and recognizes a fill that wins the 
  assert.equal(result.status,'observed');
  assert.equal(result.order.status,'filled');
  assert.equal(deletes,2);
+});
+
+test('account UUID lookup uses only the pinned paper account API and requires the configured account number',async()=>{
+ const accountNumber='PA_TEST_123';
+ const lookupEnv={...env,ALPACA_PAPER_ACCOUNT_ID:accountNumber};
+ const response={...account,account_number:accountNumber};
+ const transport={async send(req){
+  assert.equal(req.method,'GET');
+  assert.equal(req.url,'/v2/account');
+  return {status:200,body:response};
+ }};
+ assert.equal(await resolvePaperAccountId({env:lookupEnv,transport}),accountId);
+ assert.throws(()=>createPaperBroker({env:lookupEnv,transport}),/configuration required/);
+ await assert.rejects(resolvePaperAccountId({env,transport}),/account number is required/);
+ await assert.rejects(resolvePaperAccountId({env:{...lookupEnv,VERCEL_ENV:'preview'},transport}),/diagnostics disabled/);
+ await assert.rejects(resolvePaperAccountId({
+  env:{...lookupEnv,ALPACA_TRADING_BASE_URL:'https://api.alpaca.markets'},transport
+ }),/Paper-only/);
+ await assert.rejects(resolvePaperAccountId({
+  env:{...lookupEnv,ALPACA_PAPER_ACCOUNT_ID:'PA_OTHER'},transport
+ }),/verification failed/);
 });
