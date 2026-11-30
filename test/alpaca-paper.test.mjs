@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST, resolvePaperAccountId } from '../lib/alpaca-paper.mjs';
+import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST, resolvePaperAccountId, verifyPaperAccount } from '../lib/alpaca-paper.mjs';
 
 const accountId='4a8b03dc-9c4c-4b69-94e5-3080490783a2';
 const id='2bf16571-fc1e-4c37-9181-01f1a38b8dce';
 const env={
- VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
+ VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',LAB_PAPER_DIAGNOSTICS_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
  ALPACA_API_KEY_ID:'fixture-key',ALPACA_API_SECRET_KEY:'fixture-secret',ALPACA_PAPER_ACCOUNT_ID:accountId
 };
 const account={id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false,secretField:'never returned'};
@@ -109,4 +109,21 @@ test('account diagnostics distinguish credential and broker failures without exp
  await assert.rejects(lookup(async()=>{throw Error('provider details')}),{
   code:'PAPER_BROKER_UNREACHABLE',message:'Paper account verification failed'
  });
+});
+
+test('operator diagnostics can verify a paper account while broker execution is disabled',async()=>{
+ const readOnlyEnv={...env,LAB_EXTERNAL_PAPER_ENABLED:'0'};
+ const transport={async send(req){
+  assert.equal(req.method,'GET');
+  assert.equal(req.url,'/v2/account');
+  return {status:200,body:account};
+ }};
+ assert.deepEqual(await verifyPaperAccount({env:readOnlyEnv,transport}),{id:accountId,status:'ACTIVE'});
+ assert.throws(()=>createPaperBroker({env:readOnlyEnv,transport}),/execution disabled/);
+ await assert.rejects(verifyPaperAccount({
+  env:{...env,LAB_PAPER_DIAGNOSTICS_ENABLED:'0'},transport
+ }),/diagnostics disabled/);
+ await assert.rejects(verifyPaperAccount({
+  env:{...readOnlyEnv,VERCEL_ENV:'preview'},transport
+ }),/diagnostics disabled/);
 });

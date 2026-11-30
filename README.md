@@ -187,7 +187,7 @@ See the [production verification and recovery runbook](docs/release-runbook.md) 
 
 ### Alpaca paper broker boundary
 
-The application defaults to internal simulation. The operator-only `/api/diagnostics/paper` can verify a configured dedicated paper account when explicitly enabled. There is no hosted route that submits or cancels broker orders. Do not activate external execution until broker-to-portfolio mapping, risk rechecks, fill reconciliation, cancellation recovery and sandbox checks are complete.
+The application defaults to internal simulation. The operator-only `/api/diagnostics/paper` can verify a configured dedicated paper account when `LAB_PAPER_DIAGNOSTICS_ENABLED=1` in production. This check uses only the paper account GET endpoint and can run with both broker dispatch flags off. Do not activate external execution until broker-to-portfolio mapping, risk rechecks, fill reconciliation, cancellation recovery and sandbox checks are complete.
 
 The adapter accepts whole-share day limit orders only. Its endpoint is pinned to `https://paper-api.alpaca.markets`, redirects are rejected, and every operation verifies the dedicated paper account using the server-side `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` pair configured for that paper account. The server derives the stable client order ID from the internal book and order identities. Before a first submit, the adapter commits a permanent intent and an Accelerate idempotency claim. Concurrent, interrupted, expired and conflicting requests cannot issue a second POST. Uncertain outcomes require reconciliation by client order ID. A successful cancellation request is distinct from confirmation that the order is cancelled. No external fill is posted to the local ledger by this adapter.
 
