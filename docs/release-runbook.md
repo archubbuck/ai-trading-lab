@@ -25,6 +25,20 @@ Keep Vercel Authentication enabled while the authorized smoke or signed-in brows
 
 ### Unattended production role verification
 
+In the `production-verification` GitHub environment, set the
+`CLERK_PUBLISHABLE_KEY` variable and the `CLERK_SECRET_KEY` and
+`VERCEL_AUTOMATION_BYPASS_SECRET` secrets. Add `DATABASE_URL_UNPOOLED`
+as a temporary environment secret containing a direct connection to the
+production Neon database with the migration role.
+
+Run **One-time production role enrollment** from `main`. It enrolls the three
+dedicated accounts and then verifies their hosted permissions. Enrollment can
+be retried if a run is interrupted. Remove the temporary database secret after
+verification succeeds. Use **Production role verification** for subsequent
+checks.
+
+#### Local operator enrollment
+
 Use a trusted operator runner with Node.js 24 and the locked dependencies installed.
 Bind the publishable and secret keys for the Clerk instance currently serving
 the canonical Vercel deployment as `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.
