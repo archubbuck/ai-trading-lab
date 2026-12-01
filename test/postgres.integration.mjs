@@ -1552,3 +1552,36 @@ test('one persisted account holds stock, crypto and property through updated val
   await db.close();
  }
 });
+
+test('RentCast enforces a shared rolling quota and per-resource retry cooldown', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+ const { reserveRentCastRequest } = await import('../lib/practice-pricing.mjs');
+ const db = createPostgresDatabase(new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }));
+ try {
+  await migrateLab(db);
+  const property = 'test-rentcast-' + crypto.randomUUID();
+  const claims = await Promise.all([
+   reserveRentCastRequest(db, property, 'avm/value'),
+   reserveRentCastRequest(db, property, 'avm/value')
+  ]);
+  assert.equal(claims.filter(Boolean).length, 1);
+  assert.equal(await reserveRentCastRequest(db, property, 'properties'), true);
+
+  await db.query(
+   "INSERT INTO lab_practice_rentcast_requests (instrument_id,resource) SELECT $1,'fixture' FROM generate_series(1,47)",
+   [property]
+  );
+  const finalSlots = await Promise.all([
+   reserveRentCastRequest(db, property + '-a', 'avm/value'),
+   reserveRentCastRequest(db, property + '-b', 'avm/value')
+  ]);
+  assert.equal(finalSlots.filter(Boolean).length, 1);
+  assert.equal(await reserveRentCastRequest(db, property + '-c', 'properties'), false);
+  await db.query(
+   "UPDATE lab_practice_rentcast_requests SET requested_at=now()-interval '32 days' WHERE instrument_id=$1 AND resource='fixture'",
+   [property]
+  );
+  assert.equal(await reserveRentCastRequest(db, property + '-c', 'properties'), true);
+ } finally {
+  await db.close();
+ }
+});

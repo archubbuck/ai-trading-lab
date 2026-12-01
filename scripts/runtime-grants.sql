@@ -88,3 +88,4 @@ GRANT UPDATE (finished_at) ON public.lab_paper_dispatches TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.lab_scheduled_evaluations TO lab_runtime;
 
 GRANT SELECT, INSERT ON public.lab_practice_property_marks TO lab_runtime;
+GRANT SELECT, INSERT ON public.lab_practice_rentcast_requests TO lab_runtime;
