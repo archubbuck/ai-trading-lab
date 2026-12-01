@@ -204,7 +204,7 @@ async function verifyRole(browser, client, role, user, mode) {
       if (role === 'risk-admin') {
         requireCheck(result.ok(), 'Sandbox reconciliation visibility check failed.');
         const status = await result.json();
-        requireCheck(status.enabled && status.mapped && status.latest?.matched === true,
+        requireCheck(status.enabled && status.mapped && status.latest?.status === 'matched',
           'The sandbox mapping or opening reconciliation was not verified.');
       } else {
         requireCheck(result.status() === 403, 'The paper trader can access risk-only reconciliation.');
