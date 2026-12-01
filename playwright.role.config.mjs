@@ -12,8 +12,9 @@ export default defineConfig({
   workers:1,
   use:{baseURL,trace:'off',screenshot:'off',video:'off'},
   webServer:{
-    command:'npm run dev -- --hostname 127.0.0.1 --port 3217',
-    url:baseURL,reuseExistingServer:false,
+    command:'npm run dev -- --hostname localhost --port 3217',
+    // Check the listening port before the browser handles Clerk's development redirect.
+    port:3217,reuseExistingServer:false,
     env:{
       DATABASE_URL:databaseURL,LAB_APP_URL:baseURL,LAB_LOCAL_DEMO:'0',
       NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KEY:publishableKey,
