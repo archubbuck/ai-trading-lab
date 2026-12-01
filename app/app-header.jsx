@@ -26,7 +26,7 @@ export default function AppHeader({ offline, account }) {
 
   useEffect(() => setMenuOpen(false), [pathname]);
 
-  if (['/', '/my-account', '/lessons'].includes(pathname)) return null;
+  if (['/', '/my-account', '/lessons', '/stocks'].includes(pathname) || pathname.startsWith('/stocks/')) return null;
 
   function dismissMenu(event) {
     if (event.key === 'Escape' && menuOpen) {
