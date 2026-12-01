@@ -89,7 +89,54 @@ async function enroll(accounts) {
   }
 }
 
-async function verifyRole(browser, client, role, user) {
+const verificationBook = 'Hosted scheduled paper verification';
+const verificationSchedule = { symbol: 'AAPL', benchmark: 'SPY', strategy: 'momentum', version: '1.0.0' };
+const reviewEvidence = 'Production verification only. Alpaca IEX catalog evidence e77501fee701dc70d5e545146319f77b81b9910ef68beb6148f45f6a885c00f4 includes AAPL, SPY, and momentum v1.0.0.';
+
+async function prepareSchedule(role, request) {
+  if (role === 'strategy-reviewer') {
+    const dashboard = await request('/api/scheduled-evaluations');
+    requireCheck(dashboard.automatic, 'Automatic evaluation is disabled on the deployed app.');
+    requireCheck(!dashboard.settings || Object.entries(verificationSchedule).every(
+      ([name, value]) => dashboard.settings[name] === value),
+    'The verification tenant already has a different schedule.');
+    const registry = await request('/api/strategies');
+    const match = registry.strategies.find(entry =>
+      entry.id === verificationSchedule.strategy && entry.version === verificationSchedule.version);
+    requireCheck(['candidate', 'validated', 'approved'].includes(match?.state),
+      'The pinned verification strategy is unavailable for approval.');
+    if (match.state === 'candidate') {
+      await request('/api/strategies', { id: match.id, version: match.version,
+        from: 'candidate', to: 'validated', evidence: reviewEvidence });
+    }
+    if (match.state !== 'approved') {
+      await request('/api/strategies', { id: match.id, version: match.version,
+        from: 'validated', to: 'approved', evidence: reviewEvidence });
+    }
+    const result = await request('/api/scheduled-evaluations',
+      { action: 'save', ...verificationSchedule, enabled: true });
+    requireCheck(result.settings?.enabled && result.automatic, 'The verification schedule was not enabled.');
+    console.log('Approved momentum v1.0.0 and enabled automatic AAPL/SPY evaluation.');
+  }
+
+  if (role === 'risk-admin') {
+    const { books } = await request('/api/paper-books');
+    const matches = books.filter(book => book.name === verificationBook);
+    requireCheck(matches.length <= 1, 'More than one verification portfolio matches.');
+    const bookId = matches[0]?.id ?? (await request('/api/paper-books',
+      { action: 'create', name: verificationBook, capital: '10000.00' })).id;
+    const path = '/api/paper-books?id=' + encodeURIComponent(bookId);
+    const detail = await request(path);
+    requireCheck(detail.closeValuationAutomatic && detail.externalExecution === false,
+      'Automatic valuation is unavailable for the internal verification portfolio.');
+    await request('/api/paper-books', { action: 'scheduleClose', bookId, enabled: true });
+    const scheduled = await request(path);
+    requireCheck(scheduled.book?.close_valuation_since, 'The verification portfolio did not opt in to closing valuation.');
+    console.log('Enabled automatic closing valuations for the internal verification portfolio.');
+  }
+}
+
+async function verifyRole(browser, client, role, user, mode) {
   const context = await browser.newContext();
   const bypass = { 'x-vercel-protection-bypass': process.env.VERCEL_AUTOMATION_BYPASS_SECRET };
   const page = await context.newPage();
@@ -124,6 +171,15 @@ async function verifyRole(browser, client, role, user) {
       { headers: bypass, maxRedirects: 0 });
     requireCheck(scheduled.status() === (role === 'strategy-reviewer' ? 200 : 403),
       'Strategy reviewer permissions differ from expected.');
+    if (mode === 'prepare-schedule') {
+      await prepareSchedule(role, async (path, data) => {
+        const options = { headers: { ...bypass, origin }, maxRedirects: 0 };
+        const response = data === undefined ? await page.request.get(origin + path, options) :
+          await page.request.post(origin + path, { ...options, data });
+        requireCheck(response.ok(), `Hosted verification request failed for ${role} (HTTP ${response.status()}).`);
+        return response.json();
+      });
+    }
   } finally {
     try {
       sessionId ??= await page.evaluate(() => window.Clerk?.session?.id).catch(() => undefined);
@@ -141,8 +197,8 @@ async function verifyRole(browser, client, role, user) {
 
 async function main() {
   const mode = process.argv[2];
-  requireCheck(process.argv.length === 3 && ['enroll', 'verify'].includes(mode),
-    'Choose exactly one operation: enroll or verify.');
+  requireCheck(process.argv.length === 3 && ['enroll', 'verify', 'prepare-schedule'].includes(mode),
+    'Choose exactly one operation: enroll, verify, or prepare-schedule.');
   const {
     CLERK_SECRET_KEY: secretKey, CLERK_PUBLISHABLE_KEY: publishableKey,
     VERCEL_AUTOMATION_BYPASS_SECRET: bypassSecret
@@ -173,7 +229,7 @@ async function main() {
   const browser = await chromium.launch();
   try {
     for (const [role, user] of accounts) {
-      await verifyRole(browser, client, role, user);
+      await verifyRole(browser, client, role, user, mode);
       console.log(`Verified production role: ${role}`);
     }
   } finally {

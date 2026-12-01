@@ -1,6 +1,15 @@
 name: Production role verification
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Production verification operation
+        type: choice
+        options:
+          - verify
+          - prepare-schedule
+        default: verify
 
 permissions:
   contents: read
@@ -25,8 +34,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Verify hosted Clerk roles
-        run: node scripts/verify-production-roles.mjs verify
+        run: node scripts/verify-production-roles.mjs "$ROLE_VERIFICATION_OPERATION"
         env:
+          ROLE_VERIFICATION_OPERATION: ${{ inputs.operation }}
           CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
