@@ -16,7 +16,6 @@ export function PracticeLayout({ children }) {
   const router = useRouter();
   const pathname = usePathname();
   const [account, setAccount] = useState(createPracticeAccount);
-  const [replay, setReplay] = useState(null);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState('');
   const pending = useRef(false);
@@ -43,11 +42,6 @@ export function PracticeLayout({ children }) {
 
   async function act(action) {
     if (!ready || pending.current) return false;
-    if (replay && action.type !== 'start') {
-      setReplay(current => applyPracticeAction(current, action));
-      return true;
-    }
-
     pending.current = true;
     const apply = () => {
       let saved;
@@ -89,14 +83,8 @@ export function PracticeLayout({ children }) {
     }
   }
 
-  async function begin(scenario, asReplay = false) {
-    if (asReplay) {
-      setReplay(applyPracticeAction(createPracticeAccount({ replay: true }), { type: 'start', id: scenario.id }));
-    } else {
-      if (!await act({ type: 'start', id: scenario.id })) return;
-      setReplay(null);
-    }
-    router.push('/');
+  async function begin(scenario) {
+    if (await act({ type: 'start', id: scenario.id })) router.push('/');
   }
 
   return (
@@ -116,7 +104,7 @@ export function PracticeLayout({ children }) {
       </header>
       <main className="practice-main" id="practice-content" tabIndex={-1}>
         {notice && <p className="practice-notice" role="status">{notice}</p>}
-        <PracticeContext.Provider value={{ account, replay, ready, act, begin, endReplay: () => setReplay(null) }}>
+        <PracticeContext.Provider value={{ account, ready, act, begin }}>
           {children}
         </PracticeContext.Provider>
       </main>
@@ -129,12 +117,12 @@ function changeLabel(change) {
   return `${change < 0 ? 'Down' : 'Up'} ${money(Math.abs(change))}`;
 }
 
-function Balance({ account, replay }) {
+function Balance({ account }) {
   const value = portfolioValue(account);
   const change = value - startingCash;
   return (
-    <section className="practice-balance" aria-label={replay ? 'Replay balance' : 'Practice balance'}>
-      <p>{replay ? 'Replay balance' : 'Practice balance'}</p>
+    <section className="practice-balance" aria-label="Practice balance">
+      <p>Practice balance</p>
       <strong>{money(value)}</strong>
       <span>{changeLabel(change)} overall</span>
     </section>
@@ -238,43 +226,40 @@ function Receipt({ receipt, focusOnMount }) {
 }
 
 export function Practice() {
-  const { account, replay, ready, act, begin, endReplay } = useContext(PracticeContext);
-  const current = replay ?? account;
-  const receipt = current.receipts.at(-1);
+  const { account, ready, act, begin } = useContext(PracticeContext);
+  const receipt = account.receipts.at(-1);
   const next = scenarios.find(scenario => !account.receipts.some(item => item.id === scenario.id));
 
   return (
     <div className="practice-grid">
       <div>
-        {current.round ? (
-          <Round key={current.round.scenario.id} round={current.round} account={current} act={act} />
+        {account.round ? (
+          <Round key={account.round.scenario.id} round={account.round} account={account} act={act} />
         ) : (
           <section className="practice-card practice-round">
             {receipt ? (
               <>
                 <Receipt key={receipt.id} receipt={receipt} focusOnMount />
                 <div className="practice-actions">
-                  {replay ? <button onClick={endReplay}>Back to my practice account</button>
-                    : next ? <button disabled={!ready} onClick={() => begin(next)}>{next.id === 'practice-round' ? next.title : 'Try the next lesson'}</button>
-                      : <Link className="practice-button" href="/lessons">Choose a lesson to replay</Link>}
-                  {!replay && next && <Link className="practice-button practice-secondary" href="/lessons">View lessons</Link>}
+                  {next ? <button disabled={!ready} onClick={() => begin(next)}>{next.id === 'practice-round' ? next.title : 'Try the next lesson'}</button>
+                    : <Link className="practice-button" href="/my-account">Review my account</Link>}
+                  <Link className="practice-button practice-secondary" href="/lessons">View lessons</Link>
                 </div>
               </>
             ) : (
               <>
                 <p className="practice-kicker">First lesson · About 2 minutes</p>
                 <h1>Try your first trade</h1>
-                <p>Start with $1,000 in practice money. Buy one share in a fictional company and see what happens when its price changes.</p>
+                <p>Start with {money(startingCash)} in practice money. Buy one share in a fictional company and see what happens when its price changes.</p>
                 <button disabled={!ready} onClick={() => begin(scenarios[0])}>Start practice</button>
               </>
             )}
           </section>
         )}
-        {replay?.round && <button className="practice-secondary practice-exit" onClick={endReplay}>Exit replay</button>}
       </div>
       <aside className="practice-aside">
-        <Balance account={current} replay={Boolean(replay)} />
-        <p className="practice-caption">{replay ? 'Your main practice account stays separate from this replay.' : 'All prices and money here are simulated.'}</p>
+        <Balance account={account} />
+        <p className="practice-caption">All prices and money here are simulated.</p>
       </aside>
     </div>
   );
@@ -370,7 +355,7 @@ function RuleLesson() {
 }
 
 export function Lessons() {
-  const { account, ready, begin, endReplay } = useContext(PracticeContext);
+  const { account, ready, begin } = useContext(PracticeContext);
   const completed = account.receipts.map(receipt => receipt.id);
   return (
     <>
@@ -382,10 +367,10 @@ export function Lessons() {
             const active = account.round?.scenario.id === scenario.id;
             return <section className="practice-card practice-lesson" key={scenario.id}>
               <div><h2>{scenario.title}</h2><p>{scenario.objective}</p>{done && <span className="practice-earned">Earned · {scenario.badge}</span>}</div>
-              {active ? <Link href="/" className="practice-button" onClick={endReplay}>Continue</Link>
-                : <button className={done ? 'practice-secondary' : undefined}
-                    disabled={!ready || (!done && (Boolean(account.round) || (index > 0 && completed.length === 0)))}
-                    onClick={() => begin(scenario, done)}>{done ? 'Replay' : 'Start lesson'}</button>}
+              {active && <Link href="/" className="practice-button">Continue</Link>}
+              {!active && !done && <button
+                disabled={!ready || Boolean(account.round) || (index > 0 && completed.length === 0)}
+                onClick={() => begin(scenario)}>Start lesson</button>}
             </section>;
           })}
         </div>

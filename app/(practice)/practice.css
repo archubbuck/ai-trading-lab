@@ -101,7 +101,6 @@
 }
 .practice-app :is(button, .practice-button).practice-secondary:hover:not(:disabled) { background: #eaf0f6; }
 .practice-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
-.practice-exit { margin-top: 12px; }
 
 .practice-balance { padding: 22px; background: #eaf0f6; border: 1px solid #d7e1eb; border-radius: 16px; }
 .practice-balance p { margin: 0; color: #344c61; font-size: .9rem; font-weight: 650; }

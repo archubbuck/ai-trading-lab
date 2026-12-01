@@ -1,6 +1,6 @@
 # AI Trading Lab
 
-AI Trading Lab teaches trading through a simulated practice account. Start with $1,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Practice progress stays in the current browser. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
+AI Trading Lab teaches trading through a simulated practice account. Start with $10,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Each practice round can be completed once and uses the same account. Practice progress stays in the current browser. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
 
 ## Start
 

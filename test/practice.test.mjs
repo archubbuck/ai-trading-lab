@@ -13,16 +13,17 @@ const firstTrade = [
 ];
 
 test('first trade carries the marked loss into the next lesson and records the receipt', () => {
+  assert.equal(createPracticeAccount().cash, 1_000_000);
   const holding = readPracticeLog(JSON.stringify(firstTrade.slice(0, 2))).account;
-  assert.equal(holding.cash, 90000);
+  assert.equal(holding.cash, 990_000);
   assert.equal(portfolioValue(holding), startingCash);
   const finished = readPracticeLog(JSON.stringify(firstTrade)).account;
-  assert.equal(finished.cash, 99500);
-  assert.deepEqual(finished.history, [100000, 99500]);
+  assert.equal(finished.cash, 999_500);
+  assert.deepEqual(finished.history, [1_000_000, 999_500]);
   assert.deepEqual(finished.receipts[0].trades.map(({ type, price }) => [type, price]), [
     ['buy', 10000], ['sell', 9500]
   ]);
-  assert.equal(applyPracticeAction(finished, { type: 'start', id: 'price-rise' }).round.openingCash, 99500);
+  assert.equal(applyPracticeAction(finished, { type: 'start', id: 'price-rise' }).round.openingCash, 999_500);
   assert.equal(applyPracticeAction(finished, firstTrade[0]), finished);
 });
 
@@ -36,18 +37,18 @@ test('duplicate trades and invalid balances or progress cannot be applied', () =
   assert.throws(() => readPracticeLog(JSON.stringify([...firstTrade, firstTrade[3]])));
 });
 
-test('challenge trade constraints and replay isolation preserve practice balances', () => {
+test('a challenge updates the same practice account and can only be completed once', () => {
   const main = readPracticeLog(JSON.stringify(firstTrade)).account;
-  const replay = createPracticeAccount({ replay: true });
-  const started = applyPracticeAction(replay, { type: 'start', id: 'price-rise' });
+  const challenge = { type: 'start', id: 'price-rise' };
+  const started = applyPracticeAction(main, challenge);
   const bought = applyPracticeAction(started, { type: 'buy', quantity: 10 });
   const rising = applyPracticeAction(bought, { type: 'advance' });
-  assert.equal(portfolioValue(rising), 110000);
+  assert.equal(portfolioValue(rising), 1_009_500);
   const sold = applyPracticeAction(rising, { type: 'sell', quantity: 10 });
   const finished = [{ type: 'advance' }, { type: 'finish' }].reduce(applyPracticeAction, sold);
-  assert.equal(finished.cash, 110000);
-  assert.equal(main.cash, 99500);
-  assert.equal(main.receipts.length, 1);
+  assert.equal(finished.cash, 1_009_500);
+  assert.equal(finished.receipts.length, 2);
+  assert.equal(applyPracticeAction(finished, challenge), finished);
 });
 
 test('example rule uses the next price and compares the same initial cash', () => {
