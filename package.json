@@ -17,6 +17,7 @@
     "paper:map": "node --env-file-if-exists=.env.local scripts/paper-map.mjs",
     "recovery:check": "node --env-file-if-exists=.env.local scripts/recovery-check.mjs",
     "release:smoke": "node --env-file-if-exists=.env.local scripts/release-smoke.mjs",
+    "test:clerk": "playwright test --config playwright.role.config.mjs",
     "test:seed-roles": "node scripts/seed-role-fixtures.mjs",
     "test:postgres": "node --test test/postgres.integration.mjs",
     "check:architecture": "node scripts/check-architecture.mjs"
@@ -40,6 +41,9 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@clerk/backend": "3.33.1",
+    "@clerk/testing": "2.3.10",
+    "@playwright/test": "1.65.1",
     "typescript": "5.9.3"
   }
 }
