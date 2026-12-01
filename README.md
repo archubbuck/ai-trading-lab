@@ -89,7 +89,7 @@ These fixture IDs are for tests that inject a verified identity, such as the Pos
 
 ### Unattended Clerk role tests
 
-Use a separate Clerk development application with email enabled and a loopback PostgreSQL database named `trading_lab_role_test`. Set `CLERK_E2E_PUBLISHABLE_KEY`, `CLERK_E2E_SECRET_KEY`, `CLERK_E2E_FRONTEND_HOST` (the development Frontend API hostname), and `TEST_DATABASE_URL` through your local secret store. Install Chromium with `npx playwright install chromium`, then run `npm run test:clerk`.
+Use a separate Clerk development application with email enabled and an empty loopback PostgreSQL database named `trading_lab_role_test`. Set `CLERK_E2E_PUBLISHABLE_KEY`, `CLERK_E2E_SECRET_KEY`, `CLERK_E2E_FRONTEND_HOST` (the development Frontend API hostname), and `TEST_DATABASE_URL` through your local secret store. Install Chromium with `npx playwright install chromium`, then run `npm run test:clerk`.
 
 To run the same checks without a workstation, store the two test keys as GitHub Actions secrets and the frontend hostname as an Actions variable under the names above. Run **Clerk role tests** from Actions on `main`. It provisions a fresh PostgreSQL service for the job.
 

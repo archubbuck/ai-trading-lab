@@ -4,9 +4,8 @@ import { clerkSetup } from '@clerk/testing/playwright';
 import { createPostgresDatabase } from '@accelerate/data/postgres';
 import { createPostgresScopedGrantStore } from '@accelerate/identity/authorization/postgres/scoped';
 import { migrateLab } from '../../lib/migrations.mjs';
-import { fixtureEmail, roles, settings } from './settings.mjs';
+import { fixtureEmail, roles, settings, tenantId } from './settings.mjs';
 
-const tenantId='clerk-e2e-fixtures';
 const owner='trading-lab-clerk-e2e';
 
 async function fixtureUser(client,role) {
