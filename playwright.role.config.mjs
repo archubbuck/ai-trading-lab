@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { baseURL, settings } from './test/clerk/settings.mjs';
 
@@ -20,7 +21,8 @@ export default defineConfig({
       NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KEY:publishableKey,
       AUTHENTICATION_CLERK_SECRET_KEY:secretKey,
       CLERK_ENCRYPTION_KEY:randomBytes(32).toString('hex'),
-      ALPACA_API_KEY_ID:'',ALPACA_API_SECRET_KEY:'',LAB_EXTERNAL_PAPER_ENABLED:'0'
+      NODE_OPTIONS:[process.env.NODE_OPTIONS,`--import="${fileURLToPath(new URL('./test/clerk/fixture-quotes.mjs',import.meta.url))}"`].filter(Boolean).join(' '),
+      ALPACA_API_KEY_ID:'fixture-only',ALPACA_API_SECRET_KEY:'fixture-only',LAB_EXTERNAL_PAPER_ENABLED:'0'
     }
   }
 });
