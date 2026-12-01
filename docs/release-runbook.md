@@ -22,3 +22,32 @@ Keep Vercel Authentication enabled while the authorized smoke or signed-in brows
 5. Capture the achieved recovery point, restore duration, findings and any gaps. Keep incident records private and leave the original source untouched until the recovery is independently verified.
 
 [Neon point-in-time recovery](https://neon.com/docs/introduction/branch-restore) · [Vercel Instant Rollback](https://vercel.com/docs/instant-rollback)
+
+### Unattended production role verification
+
+Use a trusted operator runner with Node.js 24 and the locked dependencies installed.
+Bind the production Clerk publishable and secret keys as `CLERK_PUBLISHABLE_KEY`
+and `CLERK_SECRET_KEY` through the runner's secret store. For enrollment only,
+also bind the production migration connection as `DATABASE_URL_UNPOOLED`.
+The enrollment command provisions three dedicated Clerk users and assigns one
+role per user in the separate `production-release-verification` tenant:
+
+```sh
+node scripts/verify-production-roles.mjs enroll
+```
+
+For subsequent verification, bind `VERCEL_AUTOMATION_BYPASS_SECRET` to the
+existing Vercel Protection Bypass for Automation secret for this project.
+The verification runner does not require a database connection. Use a trusted
+runner because the Clerk backend key can manage production identities.
+
+```sh
+npx playwright install chromium
+node scripts/verify-production-roles.mjs verify
+```
+
+The runner uses Clerk sign-in tokens, verifies each signed-in identity and its
+permissions against the canonical production app, and revokes the sessions it
+creates. Vercel deployment protection and Clerk's normal production sign-in
+settings stay enabled. This probe verifies role access. The market-close and
+paper-order lifecycle acceptance checks require separate evidence.
