@@ -47,6 +47,20 @@ test('PostgreSQL migration, cache and shared quota integration',{skip:!process.e
 });
 
 import {access} from '../lib/access.mjs';
+import {seedRoleFixtures} from '../scripts/seed-role-fixtures.mjs';
+
+async function fixtureActor(db,role,permission) {
+ const req=new Request('https://lab.test/');
+ const subject=await access(req,permission,{db,env:{},verify:async()=> 'user_fixture_'+role});
+ assert.ok(subject,role+' must have '+permission);
+ return subject;
+}
+
+async function denyFixtureActor(db,role,permission) {
+ const req=new Request('https://lab.test/');
+ assert.equal(await access(req,permission,{db,env:{},verify:async()=> 'user_fixture_'+role}),null);
+}
+
 import {saveBatch,listBatches,batchPage,getBatch} from '../lib/batch-store.mjs';
 import {createPostgresScopedGrantStore} from '@accelerate/identity/authorization/postgres/scoped';
 import {createScopedAuthorization} from '@accelerate/identity/authorization/scoped';
@@ -1029,7 +1043,6 @@ test('linked paper orders post partial executions once and recover a cancelled o
  const connectionString=process.env.TEST_DATABASE_URL;
  const db=createPostgresDatabase(new pg.Pool({connectionString}));
  const worker=createPostgresDatabase(new pg.Pool({connectionString}));
- const tenantId='external-'+crypto.randomUUID();
  const accountId=crypto.randomUUID();
  const brokerId=crypto.randomUUID();
  const orderId='approved-print';
@@ -1037,13 +1050,15 @@ test('linked paper orders post partial executions once and recover a cancelled o
  const clock=()=>new Date('2047-02-04T14:15:00Z');
  const submittedAt='2047-02-04T14:00:00.000Z';
  try{
-  await migrateLab(db);
-  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
+  const {tenantId}=await seedRoleFixtures(db);
+  const trader=await fixtureActor(db,'paper-trader','paper.execute');
+  const approver=await fixtureActor(db,'risk-admin','risk.manage');
+  await denyFixtureActor(db,'viewer','risk.manage');
   const book=await createPaperBook(db,{tenantId,name:'Paper settlement',capital:'1000.00',now:new Date('2047-02-04T13:00:00Z')});
   const scope={bookId:book.id,tenantId,orderId};
   await mapPaperBrokerAccount(db,{tenantId,bookId:book.id,accountId});
-  await db.query("INSERT INTO lab_paper_orders(book_id,id,fingerprint,payload,proposed_by,state) VALUES($1,$2,'fixture',$3::jsonb,'author','proposed')",
-   [book.id,orderId,JSON.stringify(terms)]);
+  await db.query("INSERT INTO lab_paper_orders(book_id,id,fingerprint,payload,proposed_by,state) VALUES($1,$2,'fixture',$3::jsonb,$4,'proposed')",
+   [book.id,orderId,JSON.stringify(terms),trader.id]);
   const clientId=paperClientOrderId(book.id,orderId);
   const remoteBase={id:brokerId,clientOrderId:clientId,symbol:'AAPL',side:'buy',quantity:'5',limitPrice:'100.00',submittedAt};
   let remote={...remoteBase,status:'partially_filled',filledQuantity:'2.000'};
@@ -1054,12 +1069,12 @@ test('linked paper orders post partial executions once and recover a cancelled o
   const observer={async lookup(client,expected){assert.equal(client,clientId);assert.equal(expected,accountId);return remote},
     async fills(id,after,expected){assert.equal(id,brokerId);assert.equal(after,submittedAt);assert.equal(expected,accountId);return activities}};
   await assert.rejects(linkPaperBrokerOrder(db,scope,{observer}),{code:'INDEPENDENT_APPROVAL_REQUIRED'});
-  await decideOrder(db,{bookId:book.id,tenantId,actorId:'reviewer',id:orderId,decision:'approved',reason:'Independent fixture'});
+  await decideOrder(db,{bookId:book.id,tenantId,actorId:approver.id,id:orderId,decision:'approved',reason:'Independent fixture'});
   await assert.rejects(linkPaperBrokerOrder(db,scope,{observer}),{code:'BROKER_SUBMISSION_INTENT_REQUIRED'});
   const intent=paperIntentIdentity(accountId,clientId,terms);
   await db.query('INSERT INTO lab_paper_broker_intents(key,fingerprint) VALUES($1,$2)',[intent.key,intent.fingerprint]);
   assert.deepEqual(await linkPaperBrokerOrder(db,scope,{observer}),{linked:true});
-  await assert.rejects(decideOrder(db,{bookId:book.id,tenantId,actorId:'reviewer',id:orderId,decision:'cancelled',reason:'Attempt local cancel'}),/requires broker cancellation/);
+  await assert.rejects(decideOrder(db,{bookId:book.id,tenantId,actorId:approver.id,id:orderId,decision:'cancelled',reason:'Attempt local cancel'}),/requires broker cancellation/);
   activities=[{...first,quantity:'1.5'}];
   await assert.rejects(syncPaperBrokerFills(db,scope,{observer,clock}),{code:'UNSUPPORTED_BROKER_FILL_QUANTITY'});
   assert.equal((await db.query('SELECT 1 FROM lab_paper_fills WHERE book_id=$1',[book.id])).rowCount,0);
@@ -1077,7 +1092,7 @@ test('linked paper orders post partial executions once and recover a cancelled o
   assert.equal(ledger.matched,true);
   assert.equal(ledger.halted,true);
   const receipt=(await db.query('SELECT fill_id FROM lab_paper_broker_fills WHERE book_id=$1 LIMIT 1',[book.id])).rows[0];
-  await assert.rejects(reversePaperFill(db,{bookId:book.id,tenantId,actorId:'reviewer',fillId:receipt.fill_id,reason:'Cannot revert broker truth'}),/broker-side/);
+  await assert.rejects(reversePaperFill(db,{bookId:book.id,tenantId,actorId:approver.id,fillId:receipt.fill_id,reason:'Cannot revert broker truth'}),/broker-side/);
   const journals=await db.query("SELECT 1 FROM accelerate_ledger_journals WHERE book=$1 AND id LIKE 'fill:broker:%'",[book.id]);
   assert.equal(journals.rowCount,2);
 
@@ -1104,13 +1119,11 @@ test('hosted paper workflow rechecks risk before dispatch and reconciles a lost 
  const connectionString=process.env.TEST_DATABASE_URL;
  const db=createPostgresDatabase(new pg.Pool({connectionString}));
  const other=createPostgresDatabase(new pg.Pool({connectionString}));
- const tenantId='dispatch-'+crypto.randomUUID();
- const actorId='trader-'+tenantId;
+ let scope;
  const accountId=crypto.randomUUID(),brokerId=crypto.randomUUID();
  const env={VERCEL_ENV:'production',LAB_EXTERNAL_PAPER_ENABLED:'1',ALPACA_TRADING_BASE_URL:PAPER_HOST,
   ALPACA_API_KEY_ID:'fixture',ALPACA_API_SECRET_KEY:'fixture',ALPACA_PAPER_ACCOUNT_ID:accountId};
  const now=new Date('2048-02-04T16:04:00.000Z'),clock=()=>now;
- const scope={tenantId,actorId,orderId:'order-a'};
  const order={symbol:'AAPL',side:'buy',shares:1,limitPrice:'100.00',fee:'0.00'};
  let submitCalls=0,cash='10000.00',positions=[],openOrderCount=0,ask='100.00',normalized,raw;
  let activities=[];
@@ -1122,9 +1135,15 @@ test('hosted paper workflow rechecks risk before dispatch and reconciles a lost 
  const quotes=async()=>({AAPL:{price:'99.50',bid:'99.00',ask,at:now.toISOString()}});
  const transport={async send(req){
   if(req.url==='/v2/account')return {status:200,body:{id:accountId,status:'ACTIVE',trading_blocked:false,account_blocked:false}};
-  if(req.method==='GET')return raw?{status:200,body:raw}:{status:404};
+  if(req.method==='GET'){
+   const requested=new URL(req.url,PAPER_HOST).searchParams.get('client_order_id');
+   return raw?.client_order_id===requested?{status:200,body:raw}:{status:404};
+  }
   assert.equal(req.method,'POST');
   submitCalls++;
+  if(req.body.client_order_id===paperClientOrderId(scope.bookId,'order-rejected')){
+   return {status:403,body:{message:'fixture broker rejection'}};
+  }
   assert.equal(req.body.client_order_id,paperClientOrderId(scope.bookId,scope.orderId));
   raw={...req.body,id:brokerId,status:'accepted',filled_qty:'0',submitted_at:now.toISOString()};
   normalized={id:brokerId,clientOrderId:raw.client_order_id,symbol:'AAPL',side:'buy',quantity:'1',limitPrice:'100.00',
@@ -1134,33 +1153,39 @@ test('hosted paper workflow rechecks risk before dispatch and reconciles a lost 
  const options={broker:createPaperBroker({env,transport,db}),observer,quotes,clock};
  const otherOptions={...options,broker:createPaperBroker({env,transport,db:other})};
  try{
-  await migrateLab(db);
+  const {tenantId}=await seedRoleFixtures(db);
+  const trader=await fixtureActor(db,'paper-trader','paper.execute');
+  const approver=await fixtureActor(db,'risk-admin','risk.manage');
+  await denyFixtureActor(db,'paper-trader','risk.manage');
+  await denyFixtureActor(db,'risk-admin','paper.execute');
   assert.equal(paperDispatchEnabled(env),false);
   assert.equal(paperDispatchEnabled({...env,LAB_PAPER_RECONCILIATION_ENABLED:'1'}),true);
-  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[tenantId]);
-  await db.query('INSERT INTO accelerate_identities(id) VALUES($1)',[actorId]);
   const book=await createPaperBook(db,{tenantId,name:'Paper dispatch fixture',capital:'10000.00',now:new Date('2048-02-04T13:00:00Z')});
-  scope.bookId=book.id;
+  scope={tenantId,actorId:trader.id,bookId:book.id,orderId:'order-a'};
+  const operator={...scope,actorId:approver.id};
   await mapPaperBrokerAccount(db,{tenantId,bookId:book.id,accountId});
   await db.query(`INSERT INTO lab_market_sessions(session_date,open_at,close_at,source)
    VALUES ('2048-02-04','2048-02-04T14:30:00Z','2048-02-04T21:00:00Z','fixture') ON CONFLICT DO NOTHING`);
   await db.query(`INSERT INTO lab_paper_risk_marks(book_id,peak_equity,day_opening_equity,session_date,marked_at)
    VALUES($1,'10000.00','10000.00','2048-02-04','2048-02-04T15:00:00Z')`,[book.id]);
-  async function seedOrder(id) {
-   await db.query("INSERT INTO lab_paper_orders(book_id,id,fingerprint,payload,proposed_by,state) VALUES($1,$2,'fixture',$3::jsonb,'author','proposed')",
-    [book.id,id,JSON.stringify(order)]);
-   await decideOrder(db,{tenantId,bookId:book.id,actorId:'reviewer',id,decision:'approved',reason:'Independent review'});
+  async function approveProposal(id) {
+   const proposed=await proposeOrder(db,{...scope,order:{...order,id},quotes:await quotes(),now});
+   assert.equal(proposed.state,'proposed');
+   await assert.rejects(decideOrder(db,{...scope,id,decision:'approved',reason:'Self approval'}),/Independent approval required/);
+   await decideOrder(db,{...operator,id,decision:'approved',reason:'Independent review'});
   }
-  await seedOrder(scope.orderId);
-  await assert.rejects(queuePaperDispatch(db,scope),{code:'HALTED'});
   cash='9999.99';
-  assert.deepEqual(await armPaperDispatch(db,scope,{observer}),{armed:false,reason:'CASH_MISMATCH'});
+  assert.deepEqual(await armPaperDispatch(db,operator,{observer}),{armed:false,reason:'CASH_MISMATCH'});
   cash='10000.00';
-  assert.deepEqual(await armPaperDispatch(db,scope,{observer}),{armed:true});
+  assert.deepEqual(await armPaperDispatch(db,operator,{observer}),{armed:true});
+  await approveProposal(scope.orderId);
+  await setPaperHalt(db,{...operator,halted:true,reason:'Test the halt gate'});
+  await assert.rejects(queuePaperDispatch(db,scope),{code:'HALTED'});
+  assert.deepEqual(await armPaperDispatch(db,operator,{observer}),{armed:true});
   await assert.rejects(simulateApprovedOrder(db,{...scope,id:scope.orderId,quotes:{},now}),/cannot simulate/);
   const submissions=await Promise.all([queuePaperDispatch(db,scope),queuePaperDispatch(other,scope)]);
   assert.equal(submissions[0].id,submissions[1].id);
-  await assert.rejects(decideOrder(db,{tenantId,bookId:book.id,id:scope.orderId,actorId:'reviewer',decision:'cancelled',reason:'Use broker instead'}),/requires broker cancellation/);
+  await assert.rejects(decideOrder(db,{tenantId,bookId:book.id,id:scope.orderId,actorId:approver.id,decision:'cancelled',reason:'Use broker instead'}),/requires broker cancellation/);
 
   const first=await advancePaperDispatch(db,scope,options);
   assert.equal(first.submission.status,'unknown');
@@ -1187,14 +1212,28 @@ test('hosted paper workflow rechecks risk before dispatch and reconciles a lost 
   assert.equal(ledger.halted,true);
 
   const bad={...scope,orderId:'order-b'};
-  await seedOrder(bad.orderId);
-  assert.deepEqual(await armPaperDispatch(db,bad,{observer}),{armed:true});
+  assert.deepEqual(await armPaperDispatch(db,operator,{observer}),{armed:true});
+  await approveProposal(bad.orderId);
   await queuePaperDispatch(db,bad);
   ask='100.01';
   const blocked=await advancePaperDispatch(db,bad,options);
   assert.equal(blocked.submission.reason,'LIMIT_OUTSIDE_EXECUTABLE_QUOTE');
   assert.equal(blocked.settled,true);
   assert.equal(submitCalls,1);
+
+  ask='100.00';
+  const rejectedScope={...scope,orderId:'order-rejected'};
+  assert.deepEqual(await armPaperDispatch(db,operator,{observer}),{armed:true});
+  await approveProposal(rejectedScope.orderId);
+  await queuePaperDispatch(db,rejectedScope);
+  const rejected=await advancePaperDispatch(other,rejectedScope,otherOptions);
+  assert.equal(rejected.submission.status,'rejected');
+  assert.equal(rejected.settled,true);
+  assert.equal((await advancePaperDispatch(db,rejectedScope,options)).submission.status,'rejected');
+  assert.equal(submitCalls,2);
+  const afterRejection=await reconcilePaperBook(db,{tenantId,bookId:book.id});
+  assert.equal(afterRejection.cash,ledger.cash);
+  assert.equal(afterRejection.halted,true);
  }finally{await Promise.all([db.close(),other.close()])}
 });
 
@@ -1207,8 +1246,6 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
  const connectionString=process.env.TEST_DATABASE_URL;
  const db=createPostgresDatabase(new pg.Pool({connectionString}));
  const other=createPostgresDatabase(new pg.Pool({connectionString}));
- const tenantId='scheduled-'+crypto.randomUUID(),reviewer={tenantId,id:'reviewer-'+tenantId};
- const outsider={tenantId:'unrelated-'+tenantId,id:reviewer.id};
  const session='2049-07-30';
  const now=new Date('2049-08-01T03:00:00Z');
  const settings={symbol:'SWAAA',benchmark:'SWBBB',strategy:'momentum',version:'1.0.0',enabled:true};
@@ -1230,10 +1267,13 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
   return {...payload,datasetId};
  }};
  try{
-  await migrateLab(db);
-  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1),($2,$2)',[tenantId,outsider.tenantId]);
-  await db.query('INSERT INTO accelerate_identities(id) VALUES($1)',[reviewer.id]);
-  await db.query('INSERT INTO lab_memberships(tenant_id,identity_id) VALUES($1,$2),($3,$2)',[tenantId,reviewer.id,outsider.tenantId]);
+  const {tenantId}=await seedRoleFixtures(db);
+  const reviewer=await fixtureActor(db,'strategy-reviewer','research.review');
+  const approver=await fixtureActor(db,'risk-admin','risk.manage');
+  const trader=await fixtureActor(db,'paper-trader','paper.execute');
+  const outsider={tenantId:'unrelated-'+tenantId,id:reviewer.id};
+  await denyFixtureActor(db,'paper-trader','research.review');
+  await denyFixtureActor(db,'viewer','risk.manage');
   await assert.rejects(saveScheduledEvaluation(db,reviewer,settings),{code:'APPROVED_STRATEGY_REQUIRED'});
   for(const id of ['momentum','trend']){
    await reviewStrategy(db,{tenantId,actorId:reviewer.id,id,version:'1.0.0',to:'validated',evidence:'Deterministic fixture'});
@@ -1249,9 +1289,10 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
   await db.query("INSERT INTO lab_daily_bars(symbol,feed,adjustment,session_date,payload) VALUES($1,'iex','split',$2,'{}')",[settings.symbol,session]);
   await assert.rejects(queueScheduledEvaluation(db,reviewer,{now}),{code:'MARKET_SESSION_NOT_SYNCHRONIZED'});
   await db.query("INSERT INTO lab_daily_bars(symbol,feed,adjustment,session_date,payload) VALUES($1,'iex','split',$2,'{}')",[settings.benchmark,session]);
+  assert.equal((await dispatchScheduledEvaluations(db,now)).queued,1);
   const jobs=await Promise.all([queueScheduledEvaluation(db,reviewer,{now}),queueScheduledEvaluation(other,reviewer,{origin:'scheduled',now})]);
   assert.equal(jobs[0].id,jobs[1].id);
-  assert.equal(jobs.filter(job=>job.queued).length,1);
+  assert.equal(jobs.filter(job=>job.queued).length,0);
   assert.equal((await dispatchScheduledEvaluations(db,now)).queued,0);
   const id=jobs[0].id;
   await assert.rejects(advanceScheduledEvaluation(other,outsider,id,options),{code:'EVALUATION_NOT_FOUND'});
@@ -1276,21 +1317,21 @@ test('scheduled evaluation shares one session job, replays its pinned bars and b
     ('2049-08-02','2049-08-02T13:30Z','2049-08-02T20:00Z','fixture')`);
   await db.query(`INSERT INTO lab_market_calendar_ranges(start_date,end_date) VALUES('2049-08-01','2049-08-01')`);
   const book=await createPaperBook(db,{tenantId,name:'Signal fixture',capital:'10000.00',now:nextSession});
-  const scope={tenantId,bookId:book.id,actorId:'paper-proposer'};
+  const scope={tenantId,bookId:book.id,actorId:trader.id};
   const quotes={[settings.symbol]:{price:'100.00',at:nextSession.toISOString()}};
   const proposal={evidenceId:completed.result.id,shares:1,limitPrice:'100.00',quotes,now:nextSession};
   assert.equal((await proposeFromPaperSignal(db,{...scope,tenantId:outsider.tenantId},proposal)).reason,'SIGNAL_NOT_FOUND');
   assert.equal((await proposeFromPaperSignal(db,scope,{...proposal,now})).reason,'SIGNAL_SESSION_EXPIRED');
   assert.equal((await proposeFromPaperSignal(db,scope,proposal)).reason,'HALTED');
-  await setPaperHalt(db,{...scope,halted:false,reason:'Fixture'});
-  await markPaperBook(db,{...scope,now:nextSession,clock:()=>nextSession,loadQuotes:async()=>({})});
+  await setPaperHalt(db,{...scope,actorId:approver.id,halted:false,reason:'Fixture'});
+  await markPaperBook(db,{...scope,actorId:approver.id,now:nextSession,clock:()=>nextSession,loadQuotes:async()=>({})});
   const results=await Promise.all([proposeFromPaperSignal(db,scope,proposal),proposeFromPaperSignal(other,scope,proposal)]);
   assert.deepEqual(results[0],results[1]);
   const {id:orderId}=results[0];
   assert.match(orderId,/^signal-/);
   assert.equal((await db.query("SELECT count(*)::int AS count FROM lab_paper_order_events WHERE book_id=$1 AND order_id=$2",[book.id,orderId])).rows[0].count,1);
   await assert.rejects(decideOrder(db,{...scope,id:orderId,decision:'approved',reason:'Fixture'}),/Independent approval required/);
-  await decideOrder(db,{...scope,actorId:'risk-admin',id:orderId,decision:'approved',reason:'Fixture'});
+  await decideOrder(db,{...scope,actorId:approver.id,id:orderId,decision:'approved',reason:'Fixture'});
   assert.equal((await simulateApprovedOrder(db,{...scope,id:orderId,quotes:{},now:nextSession})).reason,'STALE_QUOTE');
   assert.equal((await simulateApprovedOrder(db,{...scope,id:orderId,quotes,now:nextSession})).state,'simulated');
   assert.equal((await proposeFromPaperSignal(db,scope,proposal)).state,'simulated');
@@ -1323,9 +1364,10 @@ test('end-of-day valuation retries missing prices and values the reconciled ledg
  const db=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
  const otherDb=createPostgresDatabase(new pg.Pool({connectionString:process.env.TEST_DATABASE_URL}));
  try{
-  await migrateLab(db);
-  const tenantId='closing-'+crypto.randomUUID(),otherTenant=tenantId+'-other';
-  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1),($2,$2)',[tenantId,otherTenant]);
+  const {tenantId}=await seedRoleFixtures(db);
+  const operator=await fixtureActor(db,'risk-admin','risk.manage');
+  const otherTenant=tenantId+'-opted-out';
+  await db.query('INSERT INTO lab_tenants(id,name) VALUES($1,$1)',[otherTenant]);
   const opened=new Date('2024-11-29T14:35:00Z');
   const book=await createPaperBook(db,{tenantId,name:'Early close',capital:'10000.00',now:opened});
   const untouched=await createPaperBook(db,{tenantId:otherTenant,name:'Opted out',capital:'500.00',now:opened});
@@ -1337,17 +1379,17 @@ test('end-of-day valuation retries missing prices and values the reconciled ledg
   await setCloseValuationSchedule(db,scope,true);
   await db.query('UPDATE lab_paper_books SET created_at=$2 WHERE id=ANY($1::text[])',[[book.id,untouched.id],opened]);
   await db.query('UPDATE lab_paper_books SET close_valuation_since=$2 WHERE id=$1',[book.id,opened]);
-  await setPaperHalt(db,{...scope,actorId:'operator',halted:false,reason:'Fixture'});
+  await setPaperHalt(db,{...scope,actorId:operator.id,halted:false,reason:'Fixture'});
   const buy={symbol:'AAPL',side:'buy',shares:10,price:'100.00'};
   await recordSimulatedFill(db,{...scope,fill:{...buy,id:'before',effectiveAt:'2024-11-29T15:00:00.000Z'}});
   await recordSimulatedFill(db,{...scope,fill:{...buy,id:'reversed',effectiveAt:'2024-11-29T15:30:00.000Z'}});
-  await setPaperHalt(db,{...scope,actorId:'operator',halted:true,reason:'Fixture'});
-  await reversePaperFill(db,{...scope,fillId:'reversed',actorId:'operator',reason:'Before close',now:new Date('2024-11-29T17:59:00Z')});
-  await setPaperHalt(db,{...scope,actorId:'operator',halted:false,reason:'Fixture'});
+  await setPaperHalt(db,{...scope,actorId:operator.id,halted:true,reason:'Fixture'});
+  await reversePaperFill(db,{...scope,fillId:'reversed',actorId:operator.id,reason:'Before close',now:new Date('2024-11-29T17:59:00Z')});
+  await setPaperHalt(db,{...scope,actorId:operator.id,halted:false,reason:'Fixture'});
   await recordSimulatedFill(db,{...scope,fill:{...buy,id:'after',effectiveAt:'2024-12-02T15:00:00.000Z'}});
-  await setPaperHalt(db,{...scope,actorId:'operator',halted:true,reason:'Fixture'});
-  await reversePaperFill(db,{...scope,fillId:'after',actorId:'operator',reason:'After close',now:new Date('2024-12-02T16:00:00Z')});
-  await reversePaperFill(db,{...scope,fillId:'before',actorId:'operator',reason:'After close',now:new Date('2024-12-02T16:05:00Z')});
+  await setPaperHalt(db,{...scope,actorId:operator.id,halted:true,reason:'Fixture'});
+  await reversePaperFill(db,{...scope,fillId:'after',actorId:operator.id,reason:'After close',now:new Date('2024-12-02T16:00:00Z')});
+  await reversePaperFill(db,{...scope,fillId:'before',actorId:operator.id,reason:'After close',now:new Date('2024-12-02T16:05:00Z')});
   const calendar=async()=>[{date:'2024-11-29',open:'09:30',close:'13:00'}];
   const bar=(t,c)=>({t,c});
   const spy=bar('2024-11-29T17:58:00Z',500);
