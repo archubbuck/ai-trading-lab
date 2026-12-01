@@ -96,15 +96,23 @@ async function verifyRole(browser, client, role, user) {
   let sessionId;
   let ticket;
   try {
-    await page.route(`${origin}/**`, async route => {
-      const response = await route.fetch({ headers: { ...route.request().headers(), ...bypass }, maxRedirects: 0 });
-      await route.fulfill({ response });
+    const signInUrl = origin + '/sign-in';
+    // The browser context shares cookies with its request client. Keep the
+    // bypass credential on this request and let Vercel set the browser cookie.
+    const bootstrap = await context.request.get(signInUrl, {
+      headers: { ...bypass, 'x-vercel-set-bypass-cookie': 'true' },
+      maxRedirects: 0
     });
-    const response = await page.goto(origin, { waitUntil: 'domcontentloaded' });
-    requireCheck(response?.ok() && new URL(page.url()).origin === origin, 'Production app did not load.');
+    const bootstrapStatus = bootstrap.status();
+    requireCheck(bootstrap.ok() || bootstrapStatus === 302 || bootstrapStatus === 307,
+      `Vercel browser bootstrap failed (HTTP ${bootstrapStatus}).`);
+    const response = await page.goto(signInUrl, { waitUntil: 'domcontentloaded' });
+    requireCheck(response?.ok() && new URL(page.url()).origin === origin,
+      `Production sign-in page did not load (HTTP ${response?.status() ?? 'unavailable'}).`);
     ticket = await client.signInTokens.createSignInToken({ userId: user.id, expiresInSeconds: 60 });
     await clerk.signIn({ page, signInParams: { strategy: 'ticket', ticket: ticket.token } });
-    sessionId = await page.evaluate(() => window.Clerk?.session?.id);
+    await page.waitForFunction(() => Boolean(window.Clerk?.session?.id), undefined, { timeout: 15000 });
+    sessionId = await page.evaluate(() => window.Clerk.session.id);
     const session = sessionId && await client.sessions.getSession(sessionId);
     requireCheck(session?.userId === user.id && session.status === 'active', 'Unexpected Clerk session.');
     const books = await page.request.get(origin + '/api/paper-books', { headers: bypass, maxRedirects: 0 });
