@@ -150,10 +150,10 @@
 .stock-results a { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; color: var(--practice-primary); }
 .stock-results small { margin-left: auto; color: var(--practice-muted); }
 
-.stock-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
-.stock-tabs a { display: inline-flex; min-height: 44px; align-items: center; padding: 6px 12px; border-radius: 8px; color: var(--practice-primary); text-decoration: none; }
-.stock-tabs a:hover, .stock-tabs a[aria-current] { background: #eaf0f6; }
-.stock-tabs a[aria-current] { font-weight: 700; }
+.stock-detail > section { min-width: 0; }
+.stock-subsection { margin-top: 16px; }
+.stock-subsection + .stock-subsection { border-top: 1px solid var(--practice-line); padding-top: 16px; }
+.stock-subsection h3 { margin: 0 0 8px; font-size: 1rem; }
 .stock-facts { margin: 12px 0; }
 .stock-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--practice-line); }
 .stock-facts dd { margin: 0; text-align: right; font-weight: 650; }

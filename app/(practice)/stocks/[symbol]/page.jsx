@@ -13,11 +13,6 @@ export async function generateMetadata({ params }) {
   return { title: stockSymbol.test(symbol.toUpperCase()) ? symbol.toUpperCase() + ' | Trading Lab' : 'Stocks | Trading Lab' };
 }
 
-const tabs = [
-  ['overview', 'Overview'], ['financials', 'Financials'], ['forecast', 'Forecast'],
-  ['statistics', 'Statistics'], ['history', 'History'], ['profile', 'Profile'], ['chart', 'Chart']
-];
-const priceTabs = new Set(['overview', 'statistics', 'history', 'chart']);
 const percentage = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 
 function PriceStatistics({ prices }) {
@@ -40,8 +35,7 @@ function PriceStatistics({ prices }) {
 
 function HistoricalPrices({ prices }) {
   return <div className="stock-history-table">
-    <table>
-      <caption>Daily closing prices</caption>
+    <table aria-labelledby="daily-closes-heading">
       <thead><tr><th scope="col">Trading date</th><th scope="col">Close</th><th scope="col">Change from prior close</th></tr></thead>
       <tbody>
         {prices.map(({ date, close }, index) => {
@@ -105,20 +99,36 @@ function ResearchSection({ section, stock, research }) {
   </>;
 }
 
-function StockSection({ section, stock, prices, research }) {
-  if (!priceTabs.has(section)) return <ResearchSection section={section} stock={stock} research={research} />;
+function PriceSection({ stock, prices }) {
   if (!prices?.length) return <p>{prices
     ? 'No recent closing prices are available for this listing.'
     : 'Price history is temporarily unavailable.'}</p>;
   const snapshotSource = stockDemo() ? previewPrices[stock.symbol]?.source : undefined;
-  if (section === 'statistics') return <PriceStatistics prices={prices} />;
   return <>
-    <PriceHistory key={section} prices={prices} snapshotSource={snapshotSource} interactive={section === 'chart'} />
-    {section === 'history' && <HistoricalPrices prices={prices} />}
+    <div className="stock-subsection" id="chart">
+      <h3>Price chart</h3>
+      <PriceHistory prices={prices} snapshotSource={snapshotSource} />
+    </div>
+    <div className="stock-subsection" id="statistics">
+      <h3>Price statistics</h3>
+      <PriceStatistics prices={prices} />
+    </div>
+    <div className="stock-subsection" id="daily-closes">
+      <h3 id="daily-closes-heading">Daily closing prices</h3>
+      <HistoricalPrices prices={prices} />
+    </div>
   </>;
 }
 
-export default async function Stock({ params, searchParams }) {
+async function loadPrices(ticker) {
+  try {
+    return await getStockPrices(ticker);
+  } catch {
+    return null;
+  }
+}
+
+export default async function Stock({ params }) {
   const ticker = (await params).symbol.toUpperCase();
   if (!stockSymbol.test(ticker)) notFound();
   let directory;
@@ -132,20 +142,12 @@ export default async function Stock({ params, searchParams }) {
   const stock = directory.find(item => item.symbol === ticker);
   if (!stock) notFound();
 
-  const query = await searchParams;
-  const [section, label] = tabs.find(([id]) => id === query.tab) ?? tabs[0];
-  const stockPath = '/stocks/' + encodeURIComponent(ticker);
-  let prices;
-  let research;
-  if (priceTabs.has(section)) {
-    try {
-      prices = await getStockPrices(ticker);
-    } catch {
-      prices = null;
-    }
-  } else {
-    research = await getStockResearch(ticker, section);
-  }
+  const [prices, financials, forecast, profile] = await Promise.all([
+    loadPrices(ticker),
+    getStockResearch(ticker, 'financials'),
+    getStockResearch(ticker, 'forecast'),
+    getStockResearch(ticker, 'profile')
+  ]);
 
   return <>
     <div className="practice-title">
@@ -153,14 +155,23 @@ export default async function Stock({ params, searchParams }) {
       <h1>{stock.name}</h1>
       <p>{stock.symbol}{stock.exchange ? ' · ' + stock.exchange : ''}</p>
     </div>
-    <nav aria-label="Stock sections" className="stock-tabs">
-      {tabs.map(([id, title]) => <Link key={id} prefetch={false}
-        href={id === 'overview' ? stockPath : stockPath + '?tab=' + id}
-        aria-current={id === section ? 'page' : undefined}>{title}</Link>)}
-    </nav>
-    <section className="practice-card" aria-labelledby="stock-section-heading">
-      <h2 id="stock-section-heading">{label}</h2>
-      <StockSection section={section} stock={stock} prices={prices} research={research} />
-    </section>
+    <div className="practice-stack stock-detail">
+      <section className="practice-card" id="history" aria-labelledby="history-heading">
+        <h2 id="history-heading">Price history</h2>
+        <PriceSection stock={stock} prices={prices} />
+      </section>
+      <section className="practice-card" id="profile" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Company profile</h2>
+        <ResearchSection section="profile" stock={stock} research={profile} />
+      </section>
+      <section className="practice-card" id="financials" aria-labelledby="financials-heading">
+        <h2 id="financials-heading">Financials</h2>
+        <ResearchSection section="financials" stock={stock} research={financials} />
+      </section>
+      <section className="practice-card" id="forecast" aria-labelledby="forecast-heading">
+        <h2 id="forecast-heading">Analyst forecast</h2>
+        <ResearchSection section="forecast" stock={stock} research={forecast} />
+      </section>
+    </div>
   </>;
 }

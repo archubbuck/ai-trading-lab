@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-export default function PriceHistory({ prices, snapshotSource, interactive = false }) {
+export default function PriceHistory({ prices, snapshotSource }) {
   const [sessions, setSessions] = useState(0);
   const visible = sessions ? prices.slice(-sessions) : prices;
   const first = visible[0];
@@ -18,7 +18,7 @@ export default function PriceHistory({ prices, snapshotSource, interactive = fal
   }).join(' ');
   return <>
     <p><strong>{price.format(latest.close)}</strong> at close on {latest.date}</p>
-    {interactive && prices.length > 5 && <div className="stock-chart-ranges" aria-label="Chart range" role="group">
+    {prices.length > 5 && <div className="stock-chart-ranges" aria-label="Chart range" role="group">
       {[['5 sessions', 5], ['All sessions', 0]].map(([label, count]) => (
         <button className="practice-secondary" key={count} type="button" aria-pressed={sessions === count}
           onClick={() => setSessions(count)}>{label}</button>
