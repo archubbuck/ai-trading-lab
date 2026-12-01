@@ -4,7 +4,7 @@ const publishableKey=process.env.NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KE
 const secretKey=process.env.AUTHENTICATION_CLERK_SECRET_KEY??process.env.CLERK_SECRET_KEY;
 export default function middleware(req,event){
  if(['/api/cron/market','/api/cron/research'].includes(req.nextUrl.pathname))return NextResponse.next();
- if(!publishableKey||!secretKey)return NextResponse.next();
+ if(process.env.VERCEL_ENV==='preview'||!publishableKey||!secretKey)return NextResponse.next();
  return clerkMiddleware({publishableKey,secretKey})(req,event);
 }
 export const config={matcher:['/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ico|woff2?)).*)','/(api)(.*)']};
