@@ -87,6 +87,15 @@ Create an empty PostgreSQL database named `trading_lab_role_test` on loopback an
 
 These fixture IDs are for tests that inject a verified identity, such as the PostgreSQL authorization suite. They have no passwords or Clerk login. The service fixture tests machine permissions. Hosted acceptance requires distinct enrolled Clerk identities for the independent operators.
 
+### Unattended Clerk role tests
+
+Use a separate Clerk development application with email enabled and a loopback PostgreSQL database named `trading_lab_role_test`. Set `CLERK_E2E_PUBLISHABLE_KEY`, `CLERK_E2E_SECRET_KEY`, `CLERK_E2E_FRONTEND_HOST` (the development Frontend API hostname), and `TEST_DATABASE_URL` through your local secret store. Install Chromium with `npx playwright install chromium`, then run `npm run test:clerk`.
+
+To run the same checks without a workstation, store the two test keys as GitHub Actions secrets and the frontend hostname as an Actions variable under the names above. Run **Clerk role tests** from Actions on `main`. It provisions a fresh PostgreSQL service for the job.
+
+The runner starts its own loopback app server, creates or reuses five tagged Clerk test users, and binds their roles to an isolated fixture tenant. The tests use distinct browser sessions and the real Clerk session verifier. The Service role remains covered by the database fixtures. The run contains no broker operations and does not replace production acceptance.
+
+
 
 ## Operational diagnostics
 Authenticated `/api/health` reports sanitized database, migration and provider-configuration health. Research operations emit correlation IDs, elapsed time, and append-only Accelerate audit events. The SDK emits a counter, duration histogram and spans through OpenTelemetry when a provider is registered. Audit triggers reject UPDATE, DELETE and TRUNCATE. Audit storage failures return 503. Inspect persisted results before retrying. The market and research cron flags default to disabled and require production. External paper brokerage and AI inference remain disabled.

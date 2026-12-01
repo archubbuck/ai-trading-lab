@@ -1,0 +1,23 @@
+import { defineConfig } from '@playwright/test';
+import { baseURL, settings } from './test/clerk/settings.mjs';
+
+const {databaseURL,publishableKey,secretKey}=settings();
+process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=publishableKey;
+process.env.CLERK_SECRET_KEY=secretKey;
+
+export default defineConfig({
+  testDir:'./test/clerk',
+  globalSetup:'./test/clerk/seed.mjs',
+  workers:1,
+  use:{baseURL,trace:'off',screenshot:'off',video:'off'},
+  webServer:{
+    command:'npm run dev -- --hostname 127.0.0.1 --port 3217',
+    url:baseURL,reuseExistingServer:false,
+    env:{
+      DATABASE_URL:databaseURL,LAB_APP_URL:baseURL,LAB_LOCAL_DEMO:'0',
+      NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KEY:publishableKey,
+      AUTHENTICATION_CLERK_SECRET_KEY:secretKey,
+      ALPACA_API_KEY_ID:'',ALPACA_API_SECRET_KEY:'',LAB_EXTERNAL_PAPER_ENABLED:'0'
+    }
+  }
+});
