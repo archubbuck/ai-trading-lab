@@ -5,10 +5,19 @@ import { createPostgresScopedGrantStore } from '@accelerate/identity/authorizati
 import { migrationDb } from '../lib/db.mjs';
 
 const origin = 'https://ai-trading-lab-accelerate-dabb0854.vercel.app';
-const tenantId = 'production-release-verification';
-const actorId = 'production-release-verification-operator';
-const roles = ['strategy-reviewer', 'paper-trader', 'risk-admin'];
-const emailFor = role => `ai-trading-lab-production-${role}@example.com`;
+const sandboxBook = 'v1.0 Alpaca sandbox verification';
+const release = {
+  tenantId: 'production-release-verification',
+  actorId: 'production-release-verification-operator',
+  roles: ['strategy-reviewer', 'paper-trader', 'risk-admin'],
+  emailFor: role => `ai-trading-lab-production-${role}@example.com`
+};
+const sandbox = {
+  tenantId: 'trading-lab',
+  actorId: 'production-alpaca-sandbox-verification-operator',
+  roles: ['paper-trader', 'risk-admin'],
+  emailFor: role => `ai-trading-lab-sandbox-${role}@example.com`
+};
 
 class VerificationError extends Error {}
 
@@ -38,7 +47,7 @@ async function checkClerkInstance(client, publishableKey, bypassSecret) {
   }), 'CLERK_SECRET_KEY does not match the deployed Clerk instance.');
 }
 
-async function findAccount(client, role, provision) {
+async function findAccount(client, role, provision, { actorId, emailFor }) {
   const email = emailFor(role);
   const { data } = await client.users.getUserList({ emailAddress: [email], limit: 2 });
   if (data.length === 0 && provision) {
@@ -55,13 +64,28 @@ async function findAccount(client, role, provision) {
   return user;
 }
 
-async function enroll(accounts) {
+async function requireHaltedSandbox(db) {
+  const { rows } = await db.query(`
+    SELECT b.halted FROM lab_paper_books b JOIN lab_paper_broker_accounts a
+      ON a.tenant_id=b.tenant_id AND a.book_id=b.id
+    WHERE b.tenant_id=$1 AND b.name=$2
+  `, [sandbox.tenantId, sandboxBook]);
+  requireCheck(rows.length === 1 && rows[0].halted,
+    'The dedicated mapped Alpaca sandbox must exist and be halted before enrollment.');
+}
+
+async function enroll(accounts, profile) {
+  const { tenantId, actorId } = profile;
   const db = migrationDb();
   try {
     await db.transaction(async tx => {
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [tenantId]);
-      await tx.query('INSERT INTO lab_tenants(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING',
-        [tenantId, 'Production release verification']);
+      if (profile === sandbox) {
+        await requireHaltedSandbox(tx);
+      } else {
+        await tx.query('INSERT INTO lab_tenants(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING',
+          [tenantId, 'Production release verification']);
+      }
       const grants = createPostgresScopedGrantStore(tx);
       for (const [role, user] of accounts) {
         const { rows: [entry] } = await tx.query(
@@ -164,13 +188,28 @@ async function verifyRole(browser, client, role, user, mode) {
     requireCheck(session?.userId === user.id && session.status === 'active', 'Unexpected Clerk session.');
     const books = await page.request.get(origin + '/api/paper-books', { headers: bypass, maxRedirects: 0 });
     requireCheck(books.ok(), 'Paper portfolio access failed.');
-    const { capabilities } = await books.json();
+    const { capabilities, books: visibleBooks } = await books.json();
     requireCheck(capabilities?.canManage === (role === 'risk-admin') &&
       capabilities?.canPropose === (role === 'paper-trader'), 'Paper role permissions differ from expected.');
     const scheduled = await page.request.get(origin + '/api/scheduled-evaluations',
       { headers: bypass, maxRedirects: 0 });
     requireCheck(scheduled.status() === (role === 'strategy-reviewer' ? 200 : 403),
       'Strategy reviewer permissions differ from expected.');
+    if (mode === 'verify-sandbox') {
+      const matching = visibleBooks.filter(book => book.name === sandboxBook);
+      requireCheck(matching.length === 1 && matching[0].halted,
+        'The dedicated halted sandbox is not visible to the verification role.');
+      const url = origin + '/api/paper-broker-reconciliation?bookId=' + encodeURIComponent(matching[0].id);
+      const result = await page.request.get(url, { headers: bypass, maxRedirects: 0 });
+      if (role === 'risk-admin') {
+        requireCheck(result.ok(), 'Sandbox reconciliation visibility check failed.');
+        const status = await result.json();
+        requireCheck(status.enabled && status.mapped && status.latest?.status === 'matched',
+          'The sandbox mapping or opening reconciliation was not verified.');
+      } else {
+        requireCheck(result.status() === 403, 'The paper trader can access risk-only reconciliation.');
+      }
+    }
     if (mode === 'prepare-schedule') {
       await prepareSchedule(role, async (path, data) => {
         const options = { headers: { ...bypass, origin }, maxRedirects: 0 };
@@ -197,8 +236,10 @@ async function verifyRole(browser, client, role, user, mode) {
 
 async function main() {
   const mode = process.argv[2];
-  requireCheck(process.argv.length === 3 && ['enroll', 'verify', 'prepare-schedule'].includes(mode),
-    'Choose exactly one operation: enroll, verify, or prepare-schedule.');
+  requireCheck(process.argv.length === 3 && ['enroll', 'verify', 'prepare-schedule', 'enroll-sandbox', 'verify-sandbox'].includes(mode),
+    'Choose exactly one supported enrollment or verification operation.');
+  const profile = mode.endsWith('-sandbox') ? sandbox : release;
+  const provision = mode.startsWith('enroll');
   const {
     CLERK_SECRET_KEY: secretKey, CLERK_PUBLISHABLE_KEY: publishableKey,
     VERCEL_AUTOMATION_BYPASS_SECRET: bypassSecret
@@ -209,20 +250,22 @@ async function main() {
   requireCheck(bypassSecret, 'Vercel automation credential is required.');
   const client = createClerkClient({ secretKey });
   await checkClerkInstance(client, publishableKey, bypassSecret);
-  if (mode === 'enroll') {
+  if (provision) {
+    requireCheck(process.env.DATABASE_URL_UNPOOLED, 'The enrollment job requires DATABASE_URL_UNPOOLED.');
     // Check that the operator credential is configured before creating Clerk accounts.
     const db = migrationDb();
     try {
-      await db.query('SELECT id FROM lab_tenants LIMIT 1');
+      if (profile === sandbox) await requireHaltedSandbox(db);
+      else await db.query('SELECT id FROM lab_tenants LIMIT 1');
     } finally {
       await db.close();
     }
   }
   const accounts = [];
-  for (const role of roles) accounts.push([role, await findAccount(client, role, mode === 'enroll')]);
-  if (mode === 'enroll') {
-    await enroll(accounts);
-    console.log('Enrolled three separate Clerk identities in the production release verification tenant.');
+  for (const role of profile.roles) accounts.push([role, await findAccount(client, role, provision, profile)]);
+  if (provision) {
+    await enroll(accounts, profile);
+    console.log(`Enrolled ${accounts.length} dedicated Clerk identities in ${profile.tenantId}.`);
     return;
   }
   await clerkSetup();
