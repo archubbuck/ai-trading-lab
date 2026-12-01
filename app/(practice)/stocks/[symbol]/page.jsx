@@ -99,24 +99,30 @@ function ResearchSection({ section, stock, research }) {
   </>;
 }
 
-function PriceSection({ stock, prices }) {
-  if (!prices?.length) return <p>{prices
-    ? 'No recent closing prices are available for this listing.'
-    : 'Price history is temporarily unavailable.'}</p>;
+function PriceSections({ stock, prices }) {
+  if (!prices?.length) return (
+    <section className="practice-card" id="history" aria-labelledby="history-heading">
+      <h2 id="history-heading">Price history</h2>
+      <p>{prices ? 'No recent closing prices are available for this listing.' : 'Price history is temporarily unavailable.'}</p>
+    </section>
+  );
+
   const snapshotSource = stockDemo() ? previewPrices[stock.symbol]?.source : undefined;
   return <>
-    <div className="stock-subsection" id="chart">
-      <h3>Price chart</h3>
-      <PriceHistory prices={prices} snapshotSource={snapshotSource} />
+    <div className="stock-price-grid" id="history">
+      <section className="practice-card" id="chart" aria-labelledby="price-chart-heading">
+        <h2 id="price-chart-heading">Price chart</h2>
+        <PriceHistory prices={prices} snapshotSource={snapshotSource} />
+      </section>
+      <section className="practice-card" id="statistics" aria-labelledby="price-statistics-heading">
+        <h2 id="price-statistics-heading">Price statistics</h2>
+        <PriceStatistics prices={prices} />
+      </section>
     </div>
-    <div className="stock-subsection" id="statistics">
-      <h3>Price statistics</h3>
-      <PriceStatistics prices={prices} />
-    </div>
-    <div className="stock-subsection" id="daily-closes">
-      <h3 id="daily-closes-heading">Daily closing prices</h3>
+    <section className="practice-card" id="daily-closes" aria-labelledby="daily-closes-heading">
+      <h2 id="daily-closes-heading">Daily closing prices</h2>
       <HistoricalPrices prices={prices} />
-    </div>
+    </section>
   </>;
 }
 
@@ -156,10 +162,7 @@ export default async function Stock({ params }) {
       <p>{stock.symbol}{stock.exchange ? ' · ' + stock.exchange : ''}</p>
     </div>
     <div className="practice-stack stock-detail">
-      <section className="practice-card" id="history" aria-labelledby="history-heading">
-        <h2 id="history-heading">Price history</h2>
-        <PriceSection stock={stock} prices={prices} />
-      </section>
+      <PriceSections stock={stock} prices={prices} />
       <section className="practice-card" id="profile" aria-labelledby="profile-heading">
         <h2 id="profile-heading">Company profile</h2>
         <ResearchSection section="profile" stock={stock} research={profile} />

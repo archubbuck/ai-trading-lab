@@ -150,10 +150,11 @@
 .stock-results a { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; color: var(--practice-primary); }
 .stock-results small { margin-left: auto; color: var(--practice-muted); }
 
-.stock-detail > section { min-width: 0; }
-.stock-subsection { margin-top: 16px; }
-.stock-subsection + .stock-subsection { border-top: 1px solid var(--practice-line); padding-top: 16px; }
-.stock-subsection h3 { margin: 0 0 8px; font-size: 1rem; }
+.stock-detail > section, .stock-price-grid > section { min-width: 0; }
+.stock-price-grid { display: grid; gap: 16px; }
+@media (min-width: 800px) {
+  .stock-price-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
 .stock-facts { margin: 12px 0; }
 .stock-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--practice-line); }
 .stock-facts dd { margin: 0; text-align: right; font-weight: 650; }
