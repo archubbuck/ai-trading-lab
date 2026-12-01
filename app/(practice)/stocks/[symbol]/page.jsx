@@ -4,6 +4,7 @@ import { getStockDirectory, getStockPrices, stockDemo } from '../../../../lib/st
 import { previewPrices } from '../../../../lib/preview-stock-prices.mjs';
 import { stockSymbol } from '../../../../lib/stocks.mjs';
 import PriceHistory from './price-history.jsx';
+import { getStockResearch } from '../../../../lib/stock-research.mjs';
 
 const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
@@ -53,25 +54,59 @@ function HistoricalPrices({ prices }) {
   </div>;
 }
 
-function StockSection({ section, stock, prices }) {
-  const source = 'https://stockanalysis.com/stocks/' + encodeURIComponent(stock.symbol.toLowerCase()) + '/';
-  if (section === 'financials') return <>
-    <p>Review the company’s revenue, profit, balance sheet, and cash flow.</p>
-    <a href={source + 'financials/'}>View financial statements on Stock Analysis</a>
-  </>;
-  if (section === 'forecast') return <>
-    <p>See what analysts estimate for this stock. Coverage varies by stock.</p>
-    <a href={source + 'forecast/'}>View analyst forecasts on Stock Analysis</a>
-  </>;
-  if (section === 'profile') return <>
+const millions = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
+function ResearchSection({ section, stock, research }) {
+  const { data, cik } = research ?? {};
+  const secUrl = cik && 'https://www.sec.gov/edgar/browse/?CIK=' + cik;
+  if (section === 'financials') {
+    if (!data?.rows.length) return <p>Annual financial statements are unavailable for this listing.</p>;
+    return <>
+      <div className="stock-history-table"><table>
+        <caption>Annual financial statements · USD in millions</caption>
+        <thead><tr><th scope="col">Fiscal year ended</th>
+          {data.periods.map(period => <th scope="col" key={period}>{period}</th>)}
+        </tr></thead>
+        <tbody>{data.rows.map(({ label, values }) =>
+          <tr key={label}><th scope="row">{label}</th>
+            {values.map((value, index) => <td key={data.periods[index]}>{value === null ? '—' : millions.format(value / 1_000_000)}</td>)}
+          </tr>
+        )}</tbody>
+      </table></div>
+      {secUrl && <p>Source <a href={secUrl}>SEC EDGAR filings</a></p>}
+    </>;
+  }
+  if (section === 'forecast') {
+    if (!data) return <p>Analyst forecasts are unavailable for this listing.</p>;
+    const metrics = [
+      ['Analyst consensus', data.consensus], ['Analysts surveyed', data.analysts],
+      ['Average price target', price.format(data.average)], ['Low target', price.format(data.low)],
+      ['High target', price.format(data.high)]
+    ];
+    return <>
+      <p>Analyst estimates recorded on {data.captured}.</p>
+      <dl className="stock-facts">
+        {metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+      <p>Source <a href={data.source}>S&amp;P Global consensus via Stock Analysis</a></p>
+    </>;
+  }
+  return <>
     <dl className="stock-facts">
       <div><dt>Company</dt><dd>{stock.name}</dd></div>
       <div><dt>Ticker</dt><dd>{stock.symbol}</dd></div>
       {stock.exchange && <div><dt>Exchange</dt><dd>{stock.exchange}</dd></div>}
+      {data?.industry && <div><dt>SEC industry</dt><dd>{data.industry}</dd></div>}
+      {data?.location && <div><dt>Business address</dt><dd>{data.location}</dd></div>}
+      {data?.fiscalYearEnd && <div><dt>Fiscal year end (MM/DD)</dt><dd>{data.fiscalYearEnd}</dd></div>}
+      {data?.website && <div><dt>Website</dt><dd><a href={data.website}>Company site</a></dd></div>}
     </dl>
-    <a href={source + 'company/'}>View company information on Stock Analysis</a>
+    {secUrl && <p>Source <a href={secUrl}>SEC EDGAR company record</a></p>}
   </>;
+}
 
+function StockSection({ section, stock, prices, research }) {
+  if (!priceTabs.has(section)) return <ResearchSection section={section} stock={stock} research={research} />;
   if (!prices?.length) return <p>{prices
     ? 'No recent closing prices are available for this listing.'
     : 'Price history is temporarily unavailable.'}</p>;
@@ -101,12 +136,15 @@ export default async function Stock({ params, searchParams }) {
   const [section, label] = tabs.find(([id]) => id === query.tab) ?? tabs[0];
   const stockPath = '/stocks/' + encodeURIComponent(ticker);
   let prices;
+  let research;
   if (priceTabs.has(section)) {
     try {
       prices = await getStockPrices(ticker);
     } catch {
       prices = null;
     }
+  } else {
+    research = await getStockResearch(ticker, section);
   }
 
   return <>
@@ -122,7 +160,7 @@ export default async function Stock({ params, searchParams }) {
     </nav>
     <section className="practice-card" aria-labelledby="stock-section-heading">
       <h2 id="stock-section-heading">{label}</h2>
-      <StockSection section={section} stock={stock} prices={prices} />
+      <StockSection section={section} stock={stock} prices={prices} research={research} />
     </section>
   </>;
 }
