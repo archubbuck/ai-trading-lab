@@ -47,7 +47,7 @@ export default function PortfolioClient({offline}){
  }
 
  return <main>
-  <a href={offline?'/':'/batches'}>{offline?'← Research home':'← Batch research'}</a>
+  <a href={offline?'/backtests':'/batches'}>{offline?'← Research home':'← Batch research'}</a>
   <h1>Shared-capital portfolio</h1>
   <p className="muted">Models a $100,000 portfolio with 10 bps slippage per side. Imported raw datasets can include splits and cash dividends.</p>
   <section className="panel">

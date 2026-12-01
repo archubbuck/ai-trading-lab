@@ -1,6 +1,6 @@
 # AI Trading Lab
 
-AI Trading Lab supports US equity research, historical backtesting and internal paper simulation using the consolidated Accelerate SDK.
+AI Trading Lab teaches trading through a simulated practice account. Start with $1,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Practice progress stays in the current browser. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
 
 ## Start
 
@@ -116,7 +116,7 @@ Risk administrators can record a valuation during a trusted exchange session. Ea
 
 Run `npm run check:architecture` to validate pinned family imports against the published SDK catalog and package exports. The gate also restricts the pure strategy, accounting, and risk modules to imports from other pure modules. Pass pricing and accounting dependencies at the call boundary. The catalog identifies installed entry points. Project discovery and scoped feature-flag edits are available through Accelerate's source checkout under `tools/operations`. The published SDK does not install that agent CLI.
 
-Start with `LAB_LOCAL_DEMO=1 npm run dev` for local deterministic fixtures and uploaded datasets. The homepage defaults to the fixture and omits provider-backed actions in this mode. The server denies Alpaca requests from the offline identity. Unset the flag for normal signed-in operation.
+Start with `LAB_LOCAL_DEMO=1 npm run dev` for local deterministic fixtures and uploaded datasets. The research page at `/backtests` defaults to the fixture and omits provider-backed actions in this mode. The server denies Alpaca requests from the offline identity. Unset the flag for normal signed-in operation.
 
 ### Point-in-time portfolio research
 

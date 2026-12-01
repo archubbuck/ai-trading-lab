@@ -4,7 +4,7 @@ import AppHeader from './app-header.jsx';
 import AuthControls from './auth-controls.jsx';
 import './style.css';
 
-export const metadata = { title: 'Trading Lab', description: 'Reproducible strategy research and simulation' };
+export const metadata = { title: 'Trading Lab', description: 'Learn to trade with practice money' };
 export const dynamic = 'force-dynamic';
 
 export default function Layout({ children }) {
