@@ -95,6 +95,12 @@ To run the same checks without a workstation, store the two test keys as GitHub 
 
 The runner starts its own loopback app server, creates or reuses five tagged Clerk test users, and binds their roles to an isolated fixture tenant. The tests use distinct browser sessions and the real Clerk session verifier. The Service role remains covered by the database fixtures. The run contains no broker operations and does not replace production acceptance.
 
+### Deployed Clerk acceptance accounts
+
+An operator can run `node scripts/deployed-clerk-fixtures.mjs --apply` in a trusted environment with Chromium installed. Supply `LAB_HOSTED_CLERK_PUBLISHABLE_KEY`, `LAB_HOSTED_CLERK_SECRET_KEY`, `LAB_HOSTED_FIXTURE_ACTOR` (the operator's existing Clerk user ID), `DATABASE_URL_UNPOOLED`, and `VERCEL_AUTOMATION_BYPASS_SECRET` through the operator's secret store.
+
+The command verifies the deployed Clerk instance and production database, provisions tagged accounts at reserved example addresses, and assigns one audited role per account in the dedicated hosted acceptance tenant. It uses single-use Clerk tickets in separate browser contexts to verify session and application permissions. A retry reuses the fixture identities and existing grants. It does not enable schedules, change protection settings, or open broker access.
+
 
 
 ## Operational diagnostics
