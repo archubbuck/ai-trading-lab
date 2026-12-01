@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { AppShell, Button, InlineNotice } from '@accelerate/react/components';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   applyPracticeAction, comparePracticeRule, createPracticeAccount, milestones, money,
@@ -14,7 +15,20 @@ import { assetName, fixtureExecution, instrumentUrl, quantityLabel, units } from
 const legacyStorageKey = 'trading-lab.practices.v1';
 const PracticeContext = createContext(null);
 export const usePractice = () => useContext(PracticeContext);
-const links = [['/', 'Practice'], ['/my-account', 'My Account'], ['/lessons', 'Lessons'], ['/stocks', 'Markets']];
+const links = [
+  { href: '/', label: 'Practice' },
+  { href: '/my-account', label: 'My Account' },
+  { href: '/lessons', label: 'Lessons' },
+  { href: '/stocks', label: 'Markets' }
+];
+
+function practiceLinks(pathname) {
+  return links.map(link => {
+    const current = pathname === link.href ? 'page'
+      : link.href === '/stocks' && pathname.startsWith('/stocks/') ? 'location' : undefined;
+    return { ...link, current };
+  });
+}
 
 async function requestPractice(input) {
   const response = await fetch('/api/practice', input ? {
@@ -132,28 +146,23 @@ export function PracticeLayout({ children, offline }) {
   }
 
   return (
-    <div className="practice-app">
-      <a className="app-skip-link" href="#practice-content">Skip to content</a>
-      <header className="practice-header">
-        <div className="practice-header-inner">
-          <Link className="practice-brand" href="/">
-            <span className="practice-logo" aria-hidden="true"><i /><i /><i /></span>
-            Trading Lab
-          </Link>
-          <nav aria-label="Primary">
-            {links.map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : href === '/stocks' && pathname.startsWith('/stocks/') ? 'location' : undefined}>{label}</Link>)}
-          </nav>
-          <span className="practice-mode">Practice money</span>
-        </div>
-      </header>
-      <main className="practice-main" id="practice-content" tabIndex={-1}>
-        {notice && <p className="practice-notice" role="status">
-          {notice} {!ready && <button onClick={() => window.location.reload()}>Reload practice</button>}
-        </p>}
+    <div className="acc-theme practice-app">
+      <AppShell
+        brand={<Link className="practice-brand" href="/">
+          <span className="practice-logo" aria-hidden="true"><i /><i /><i /></span>
+          Trading Lab
+        </Link>}
+        links={practiceLinks(pathname)}
+        linkComponent={Link}
+        account={<span className="practice-mode">Practice money</span>}
+      >
+        {notice && <InlineNotice className="practice-notice" tone="warning">
+          {notice} {!ready && <Button variant="secondary" onClick={() => window.location.reload()}>Reload practice</Button>}
+        </InlineNotice>}
         <PracticeContext.Provider value={{ account, ready, act, begin, offline, fills, orderTrade }}>
           {children}
         </PracticeContext.Provider>
-      </main>
+      </AppShell>
     </div>
   );
 }
