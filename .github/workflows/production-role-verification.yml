@@ -9,7 +9,12 @@ on:
         options:
           - verify
           - prepare-schedule
+          - verify-proposal
         default: verify
+      evidence_id:
+        description: Completed scheduled evaluation evidence ID for verify-proposal
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -36,6 +41,7 @@ jobs:
       - name: Verify hosted Clerk roles
         run: node scripts/verify-production-roles.mjs "$ROLE_VERIFICATION_OPERATION"
         env:
+          ROLE_VERIFICATION_EVIDENCE_ID: ${{ inputs.evidence_id }}
           ROLE_VERIFICATION_OPERATION: ${{ inputs.operation }}
           CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
