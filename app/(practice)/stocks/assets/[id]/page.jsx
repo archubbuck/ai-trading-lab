@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { unstable_cache } from 'next/cache';
 import { runtimeDb } from '../../../../../lib/db.mjs';
-import { additionalInstruments, assetLabels, fixtureHistory } from '../../../../../lib/practice-instruments.mjs';
+import { additionalInstruments, assetLabels, fixtureHistory, instrumentSlug } from '../../../../../lib/practice-instruments.mjs';
 import { cryptoHistory, propertyMarks, tradingEnabled } from '../../../../../lib/practice-pricing.mjs';
 import { stockDemo } from '../../../../../lib/stock-directory.mjs';
 import PriceHistory from '../../[symbol]/price-history.jsx';
@@ -23,7 +23,7 @@ function Observations({ prices }) {
 
 export default async function InstrumentPage({ params }) {
   const { id } = await params;
-  const instrument = additionalInstruments.find(item => item.id === id);
+  const instrument = additionalInstruments.find(item => instrumentSlug(item.id) === id);
   if (!instrument) notFound();
   const demo = stockDemo();
   const property = instrument.kind === 'property';
@@ -36,7 +36,7 @@ export default async function InstrumentPage({ params }) {
     latest = rows[0];
     prices = rows.slice().reverse().map(row => ({ date: row.observedAt.slice(0, 10), close: row.price }));
   } else {
-    prices = await cachedCryptoHistory(id).catch(() => []);
+    prices = await cachedCryptoHistory(instrument.id).catch(() => []);
   }
 
   return <>
