@@ -8,9 +8,13 @@ import {
   portfolioValue, priceOf, readPracticeLog, scenarios, startingCash
 } from '../../lib/practice.mjs';
 
+import { applyPracticeTrade, practiceOrder } from '../../lib/practice-trades.mjs';
+import { assetName, fixtureExecution, instrumentUrl, quantityLabel, units } from '../../lib/practice-instruments.mjs';
+
 const legacyStorageKey = 'trading-lab.practices.v1';
 const PracticeContext = createContext(null);
-const links = [['/', 'Practice'], ['/my-account', 'My Account'], ['/lessons', 'Lessons']];
+export const usePractice = () => useContext(PracticeContext);
+const links = [['/', 'Practice'], ['/my-account', 'My Account'], ['/lessons', 'Lessons'], ['/stocks', 'Markets']];
 
 async function requestPractice(input) {
   const response = await fetch('/api/practice', input ? {
@@ -18,23 +22,23 @@ async function requestPractice(input) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input)
   } : { cache: 'no-store' });
-  const { account } = await response.json();
+  const { account, fills } = await response.json();
   if (!account) throw new Error('Practice unavailable');
-  return { account, status: response.status };
+  return { account, fills, status: response.status };
 }
 
 async function initializePractice() {
-  const { account } = await requestPractice();
-  if (account.revision) return { account };
+  const { account, fills } = await requestPractice();
+  if (account.revision) return { account, fills };
   let legacy;
   try {
     const raw = localStorage.getItem(legacyStorageKey);
-    if (!raw) return { account };
+    if (!raw) return { account, fills };
     legacy = readPracticeLog(raw).log;
   } catch {
-    return { account };
+    return { account, fills };
   }
-  if (!legacy.length) return { account };
+  if (!legacy.length) return { account, fills };
   const imported = await requestPractice({ revision: 0, import: legacy });
   if (imported.status === 200) {
     try {
@@ -50,6 +54,7 @@ export function PracticeLayout({ children, offline }) {
   const router = useRouter();
   const pathname = usePathname();
   const [account, setAccount] = useState(createPracticeAccount);
+  const [fills, setFills] = useState([]);
   const [ready, setReady] = useState(offline);
   const [notice, setNotice] = useState('');
   const pending = useRef(false);
@@ -62,6 +67,7 @@ export function PracticeLayout({ children, offline }) {
     initial.current.then(result => {
       if (!active) return;
       setAccount(result.account);
+      setFills(result.fills ?? []);
       setReady(true);
     }, () => {
       if (active) setNotice('Could not load saved practice. Try again.');
@@ -94,6 +100,33 @@ export function PracticeLayout({ children, offline }) {
     }
   }
 
+  async function orderTrade(trade, instrument, demoPrice) {
+    if (!ready || pending.current) return { error: 'Wait for your account to finish updating.' };
+    pending.current = true;
+    try {
+      let result;
+      if (offline) {
+        const order = practiceOrder(trade.order);
+        const fill = order?.revision === account.revision && applyPracticeTrade(
+          account, order, fixtureExecution(instrument, order.side, demoPrice)
+        );
+        result = !fill ? { account, error: 'Check the amount, available cash, and holdings.' }
+          : trade.stage === 'review' ? { estimate: fill.receipt } : fill;
+      } else {
+        const response = await fetch('/api/practice', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ revision: trade.order.revision, trade })
+        });
+        result = await response.json();
+      }
+      if (result.account) setAccount(result.account);
+      if (result.receipt) setFills(previous => [result.receipt, ...previous.filter(fill => fill.orderId !== result.receipt.orderId)].slice(0, 30));
+      return result;
+    } finally {
+      pending.current = false;
+    }
+  }
+
   async function begin(scenario) {
     if (await act({ type: 'start', id: scenario.id })) router.push('/');
   }
@@ -108,7 +141,7 @@ export function PracticeLayout({ children, offline }) {
             Trading Lab
           </Link>
           <nav aria-label="Primary">
-            {links.map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined}>{label}</Link>)}
+            {links.map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : href === '/stocks' && pathname.startsWith('/stocks/') ? 'location' : undefined}>{label}</Link>)}
           </nav>
           <span className="practice-mode">Practice money</span>
         </div>
@@ -117,7 +150,7 @@ export function PracticeLayout({ children, offline }) {
         {notice && <p className="practice-notice" role="status">
           {notice} {!ready && <button onClick={() => window.location.reload()}>Reload practice</button>}
         </p>}
-        <PracticeContext.Provider value={{ account, ready, act, begin, offline }}>
+        <PracticeContext.Provider value={{ account, ready, act, begin, offline, fills, orderTrade }}>
           {children}
         </PracticeContext.Provider>
       </main>
@@ -130,14 +163,15 @@ function changeLabel(change) {
   return `${change < 0 ? 'Down' : 'Up'} ${money(Math.abs(change))}`;
 }
 
-function Balance({ account }) {
-  const value = portfolioValue(account);
+function Balance({ account, total }) {
+  const cashOnly = total == null && Boolean(account.positions?.length);
+  const value = total ?? (cashOnly ? account.cash : portfolioValue(account));
   const change = value - startingCash;
   return (
     <section className="practice-balance" aria-label="Practice balance">
-      <p>Practice balance</p>
+      <p>{cashOnly ? 'Available cash' : 'Practice balance'}</p>
       <strong>{money(value)}</strong>
-      <span>{changeLabel(change)} overall</span>
+      <span>{!cashOnly && changeLabel(change) + ' overall'}</span>
     </section>
   );
 }
@@ -302,8 +336,36 @@ function History({ values }) {
 }
 
 export function Account() {
-  const { account, ready, offline } = useContext(PracticeContext);
+  const { account, ready, offline, fills } = useContext(PracticeContext);
   const { round } = account;
+  const positions = account.positions ?? [];
+  const [marks, setMarks] = useState({});
+  useEffect(() => {
+    if (!positions.length || offline) return;
+    const controller = new AbortController();
+    async function refresh() {
+      try {
+        const response = await fetch('/api/practice?view=marks', { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) return;
+        const received = await response.json();
+        setMarks(previous => ({ ...previous, ...received }));
+      } catch {
+        // Keep existing marks visible if refresh fails.
+      }
+    }
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [account.positions, offline]);
+  const markedPositions = positions.map(position => {
+    const latestFill = fills.find(fill => fill.instrumentId === position.instrumentId);
+    const mark = marks[position.instrumentId] ?? (latestFill && { price: latestFill.priceUsd, date: latestFill.observedAt, label: 'Last fill' });
+    return { ...position, mark, value: mark && Math.round(Number(mark.price) * Number(position.quantityAtoms) * 100 / units) };
+  });
+  const total = markedPositions.every(position => position.mark)
+    ? portfolioValue(account) + markedPositions.reduce((sum, position) => sum + position.value, 0) : null;
+  const activity = [...account.activity.slice(-30), ...fills].reverse()
+    .sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0)).slice(0, 30);
   const peak = Math.max(...account.history);
   return (
     <>
@@ -311,25 +373,36 @@ export function Account() {
       {!ready ? <p role="status">Loading practice account…</p> : (
         <div className="practice-grid">
           <div className="practice-stack">
-            <Balance account={account} />
-            <History values={account.history} />
+            <Balance account={account} total={total} />
+            {total === null && <p>Some holdings do not have a valuation yet.</p>}
+            {!positions.length && !fills.length && <History values={account.history} />}
             <section className="practice-card">
               <h2>Recent trades</h2>
-              {account.activity.length > 0 ? <ul className="practice-rows">
-                {account.activity.slice(-8).reverse().map((trade, index) =>
-                  <li key={index}><span>{trade.type === 'buy' ? 'Bought' : 'Sold'} {trade.quantity} {trade.quantity === 1 ? 'share' : 'shares'} of {trade.company}</span><strong>{money(trade.quantity * trade.price)}</strong></li>
-                )}
-              </ul> : <p>Your first buy or sell will appear here.</p>}
+              {activity.length ? <ul className="practice-rows">{activity.map((trade, index) => trade.orderId ?
+                <li key={trade.orderId}>
+                  <span>{trade.side === 'buy' ? 'Bought' : 'Sold'} {quantityLabel(trade.instrumentId, trade.quantityAtoms)} · <Link href={instrumentUrl(trade.instrumentId)}>{assetName(trade.instrumentId)}</Link>
+                    <small> · {trade.source} · {new Date(trade.filledAt).toLocaleString()} · ${Number(trade.priceUsd).toLocaleString('en-US', { maximumFractionDigits: 8 })} per unit</small>
+                  </span>
+                  <strong>{money(trade.totalCents)}</strong>
+                </li> :
+                <li key={'lesson-' + index}>
+                  <span>{trade.type === 'buy' ? 'Bought' : 'Sold'} {trade.quantity} {trade.quantity === 1 ? 'share' : 'shares'} of {trade.company}</span>
+                  <strong>{money(trade.quantity * trade.price)}</strong>
+                </li>)}</ul> : <p>Your first buy or sell will appear here.</p>}
             </section>
           </div>
           <aside className="practice-stack">
             <section className="practice-card">
-              <h2>Cash and shares</h2>
+              <h2>Cash and holdings</h2>
               <ul className="practice-rows">
                 <li><span>Cash</span><strong>{money(account.cash)}</strong></li>
                 {round?.shares > 0 && <li><span>{round.scenario.company} · {round.shares} {round.shares === 1 ? 'share' : 'shares'}</span><strong>{money(round.shares * priceOf(round))}</strong></li>}
               </ul>
-              {!round?.shares && <p>You don’t own any shares right now.</p>}
+              {!!markedPositions.length && <ul className="practice-rows">{markedPositions.map(({ instrumentId, quantityAtoms, mark, value }) =>
+                <li key={instrumentId}><span><Link href={instrumentUrl(instrumentId)}>{assetName(instrumentId)}</Link> · {quantityLabel(instrumentId, quantityAtoms)}
+                  {mark && <small> · {mark.label} · {mark.date.slice(0, 10)}</small>}</span>
+                  <strong>{mark ? money(value) : 'Value unavailable'}</strong></li>)}</ul>}
+              {!round?.shares && !positions.length && <p>You don’t have any holdings right now.</p>}
               <Link className="practice-button practice-secondary" href="/">{round ? 'Continue practice' : 'Go to Practice'}</Link>
             </section>
             <section className="practice-card">

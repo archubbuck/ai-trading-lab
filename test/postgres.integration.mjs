@@ -1429,7 +1429,7 @@ test('end-of-day valuation retries missing prices and values the reconciled ledg
  }finally{await Promise.all([db.close(),otherDb.close()]);}
 });
 
-import { loadPractice, savePractice, savePracticeTrade } from '../lib/practice-store.mjs';
+import { loadPractice, recentPracticeFills, savePractice, savePracticeTrade } from '../lib/practice-store.mjs';
 
 test('practice persists progress, isolates accounts, and rejects concurrent stale writes', { skip: !process.env.TEST_DATABASE_URL }, async () => {
  const db = createPostgresDatabase(new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }));
@@ -1512,6 +1512,42 @@ test('market orders share legacy lesson cash and retain immutable receipts', { s
   assert.equal(sold.account.cash, 1_004_500);
   assert.deepEqual(sold.account.positions, []);
   assert.equal((await savePracticeTrade(db, owner, order, null)).receipt.priceUsd, '100000');
+ } finally {
+  await db.close();
+ }
+});
+
+test('one persisted account holds stock, crypto and property through updated valuations', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+ const db = createPostgresDatabase(new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }));
+ try {
+  await migrateLab(db);
+  const owner = crypto.randomUUID().replaceAll('-', '').repeat(2);
+  const instruments = [
+   ['stock:aapl', '200', '100000000'],
+   ['crypto:btc-usd', '100000', '1'],
+   ['property:fixture', '400000', '1']
+  ];
+  const observedAt = '2026-11-27T17:00:00Z';
+  for (const [revision, [instrumentId, priceUsd, quantityIncrementAtoms]] of instruments.entries()) {
+   const filled = await savePracticeTrade(db, owner, {
+    id: crypto.randomUUID(), instrumentId, revision, side: 'buy', budgetCents: 100_000
+   }, {
+    instrumentId, priceUsd, quantityIncrementAtoms, source: 'Fixture',
+    observationId: instrumentId + ':first', observedAt, filledAt: observedAt
+   });
+   assert.equal(filled.status, 200);
+  }
+  const { account } = await loadPractice(db, owner);
+  assert.equal(account.cash, 700_000);
+  assert.deepEqual(account.positions.map(item => item.quantityAtoms), ['500000000', '1000000', '250000']);
+
+  await db.query('INSERT INTO lab_practice_property_marks (instrument_id,observed_at,payload) VALUES ($1,$2,$3),($1,$4,$5)',
+   ['property:fixture', observedAt, { price: 400000 }, '2026-11-28T17:00:00Z', { price: 440000 }]);
+  const mark = (await db.query('SELECT payload FROM lab_practice_property_marks WHERE instrument_id=$1 ORDER BY observed_at DESC LIMIT 1', ['property:fixture'])).rows[0];
+  assert.equal(mark.payload.price, 440000);
+  const fills = await recentPracticeFills(db, owner);
+  assert.equal(fills[0].priceUsd, '400000');
+  assert.equal(fills[0].totalCents, 100_000);
  } finally {
   await db.close();
  }

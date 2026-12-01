@@ -279,3 +279,11 @@ checked at proposal and simulation time. Independent approval, reconciliation,
 fresh quotes and deterministic execution risk checks still apply. Signal-linked
 orders are excluded from broker dispatch. Existing evaluation artifacts remain
 readable and require a new scheduled evaluation to include signal information.
+
+## Multi-asset practice
+
+The Markets page uses one guest practice account for stocks, BTC/USD, ETH/USD, and fractional interests in the curated property catalog. All trades are simulated. New accounts receive $10,000 once. Existing lesson accounts carry their balance, active round, and receipts into the shared state on the first market fill.
+
+Apply the practice migrations and runtime grants before deploying. Enable order entry for verified asset classes through the server-only `LAB_PRACTICE_TRADING` comma-separated setting (`stock,crypto,property`). Alpaca data credentials supply equity and crypto prices. Set `RENTCAST_API_KEY` to refresh the curated property estimates. The application records the time each estimate was retrieved, refreshes it on demand after a day, and pauses fills after three days without a successful refresh. Recorded sales and valuation snapshots are shown separately. Stock and crypto order entry requires a quote up to 30 seconds old. Production fills use zero simulated commission and a 0.5% re-confirmation tolerance. Closing a position whose proceeds round below one cent may return zero cents.
+
+Local demo and Vercel preview use dated sample data and a temporary practice account. Hosted orders and holdings use PostgreSQL. Removing an asset class from the flag pauses its order entry while preserving its holdings and receipts.

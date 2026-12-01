@@ -142,3 +142,24 @@
   .practice-card { padding: 19px; }
   .practice-lesson { align-items: flex-start; flex-direction: column; gap: 10px; }
 }
+
+.stock-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
+.stock-search label { grid-column: 1 / -1; color: var(--practice-muted); }
+.stock-search input { margin: 0; min-height: 44px; background: var(--practice-surface); color: var(--practice-ink); border-color: var(--practice-line); }
+.stock-results li { padding: 0; }
+.stock-results a { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; color: var(--practice-primary); }
+.stock-results small { margin-left: auto; color: var(--practice-muted); }
+
+.stock-detail > section, .stock-price-grid > section { min-width: 0; }
+.stock-price-grid { display: grid; gap: 16px; }
+@media (min-width: 800px) {
+  .stock-price-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+.stock-facts { margin: 12px 0; }
+.stock-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--practice-line); }
+.stock-facts dd { margin: 0; text-align: right; font-weight: 650; }
+.stock-chart-ranges { display: flex; flex-wrap: wrap; gap: 8px; }
+.stock-chart-ranges button[aria-pressed="true"] { background: #eaf0f6; }
+.stock-history-table { overflow: auto; }
+.stock-history-table caption { text-align: left; font-weight: 650; padding: 8px 0; }
+.stock-history-table :is(td, th) { color: var(--practice-ink); border-color: var(--practice-line); }
