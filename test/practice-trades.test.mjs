@@ -17,15 +17,15 @@ test('USD budgets buy fractional property units or whole shares using the same a
   const property = applyPracticeTrade(createPracticeAccount(), practiceOrder(order), execution);
   assert.equal(property.receipt.quantityAtoms, '250000');
   assert.equal(property.receipt.totalCents, 100_000);
-  assert.equal(property.account.cash, 900_000);
+  assert.equal(property.account.cash, 9_900_000);
 
   const stock = { ...order, instrumentId: 'stock:aapl', budgetCents: 25_000 };
   const quote = { ...execution, instrumentId: stock.instrumentId, priceUsd: '101.01', quantityIncrementAtoms: '100000000' };
   const filled = applyPracticeTrade(property.account, practiceOrder(stock), quote);
   assert.equal(filled.receipt.quantityAtoms, '200000000');
-  assert.equal(filled.account.cash, 879_798);
+  assert.equal(filled.account.cash, 9_879_798);
   assert.equal(filled.account.positions.length, 2);
-  assert.equal(applyPracticeTrade(filled.account, practiceOrder({ ...stock, budgetCents: 900_000 }), quote), null);
+  assert.equal(applyPracticeTrade(filled.account, practiceOrder({ ...stock, budgetCents: 9_900_000 }), quote), null);
 });
 
 test('fractional orders round cash conservatively and reject sells above holdings', () => {

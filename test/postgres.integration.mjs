@@ -1443,8 +1443,8 @@ test('practice persists progress, isolates accounts, and rejects concurrent stal
   const buy = { revision: 1, action: { type: 'buy', quantity: 1 } };
   const buys = await Promise.all([savePractice(db, owner, buy), savePractice(db, owner, buy)]);
   assert.deepEqual(buys.map(result => result.status).sort(), [200, 409]);
-  assert.equal((await loadPractice(db, owner)).account.cash, 990_000);
-  assert.equal((await loadPractice(db, other)).account.cash, 1_000_000);
+  assert.equal((await loadPractice(db, owner)).account.cash, 9_990_000);
+  assert.equal((await loadPractice(db, other)).account.cash, 10_000_000);
   const historical = [start.action, buy.action, { type: 'advance' }, { type: 'finish' }];
   const imported = await savePractice(db, other, { revision: 0, import: historical });
   assert.equal(imported.status, 200);
@@ -1492,8 +1492,8 @@ test('market orders share legacy lesson cash and retain immutable receipts', { s
   const retry = await savePracticeTrade(db, owner, order, null);
   assert.deepEqual(retry.receipt, results[0].receipt);
   assert.equal((await savePracticeTrade(db, owner, { ...order, budgetCents: 10_000 }, quote)).status, 409);
-  assert.equal((await loadPractice(db, other)).account.cash, 1_000_000);
-  const raceOrder = { ...order, revision: 1, budgetCents: 995_000 };
+  assert.equal((await loadPractice(db, other)).account.cash, 10_000_000);
+  const raceOrder = { ...order, revision: 1, budgetCents: 9_995_000 };
   assert.equal((await savePractice(db, other, { revision: 0, action: log[0] })).status, 200);
   const racing = await Promise.all([
    savePracticeTrade(db, other, raceOrder, quote),
@@ -1501,7 +1501,7 @@ test('market orders share legacy lesson cash and retain immutable receipts', { s
   ]);
   assert.deepEqual(racing.map(result => result.status).sort(), [200, 409]);
   const racedAccount = (await loadPractice(db, other)).account;
-  assert.equal(racedAccount.cash, racing[0].status === 200 ? 5_000 : 990_000);
+  assert.equal(racedAccount.cash, racing[0].status === 200 ? 5_000 : 9_990_000);
   assert.equal((await db.query('SELECT count(*)::int AS total FROM lab_practice_fills WHERE owner_hash=$1', [owner])).rows[0].total, 1);
   await assert.rejects(db.query('UPDATE lab_practice_fills SET receipt=receipt WHERE owner_hash=$1', [owner]));
   await assert.rejects(db.query('UPDATE lab_practice_accounts SET actions=actions WHERE owner_hash=$1', [owner]));
@@ -1538,7 +1538,7 @@ test('one persisted account holds stock, crypto and property through updated val
    assert.equal(filled.status, 200);
   }
   const { account } = await loadPractice(db, owner);
-  assert.equal(account.cash, 700_000);
+  assert.equal(account.cash, 9_700_000);
   assert.deepEqual(account.positions.map(item => item.quantityAtoms), ['500000000', '1000000', '250000']);
 
   await db.query('INSERT INTO lab_practice_property_marks (instrument_id,observed_at,payload) VALUES ($1,$2,$3),($1,$4,$5)',

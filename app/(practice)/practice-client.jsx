@@ -34,7 +34,7 @@ async function initializePractice() {
   try {
     const raw = localStorage.getItem(legacyStorageKey);
     if (!raw) return { account, fills };
-    legacy = readPracticeLog(raw).log;
+    legacy = readPracticeLog(raw, { legacy: true }).log;
   } catch {
     return { account, fills };
   }
@@ -166,7 +166,7 @@ function changeLabel(change) {
 function Balance({ account, total }) {
   const cashOnly = total == null && Boolean(account.positions?.length);
   const value = total ?? (cashOnly ? account.cash : portfolioValue(account));
-  const change = value - startingCash;
+  const change = value - account.history[0];
   return (
     <section className="practice-balance" aria-label="Practice balance">
       <p>{cashOnly ? 'Available cash' : 'Practice balance'}</p>
@@ -408,7 +408,7 @@ export function Account() {
             <section className="practice-card">
               <h2>Balance milestones</h2>
               <ul className="practice-rows">
-                {milestones.map(value => <li key={value}><span>{money(value)}</span><strong>{peak >= value ? 'Reached' : 'Upcoming'}</strong></li>)}
+                {milestones(account.history[0]).map(value => <li key={value}><span>{money(value)}</span><strong>{peak >= value ? 'Reached' : 'Upcoming'}</strong></li>)}
               </ul>
             </section>
           </aside>
