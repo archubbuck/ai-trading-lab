@@ -26,8 +26,12 @@ Keep Vercel Authentication enabled while the authorized smoke or signed-in brows
 ### Unattended production role verification
 
 Use a trusted operator runner with Node.js 24 and the locked dependencies installed.
-Bind the production Clerk publishable and secret keys as `CLERK_PUBLISHABLE_KEY`
-and `CLERK_SECRET_KEY` through the runner's secret store. For enrollment only,
+Bind the publishable and secret keys for the Clerk instance currently serving
+the canonical Vercel deployment as `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.
+The runner checks both keys against that deployment before creating accounts or
+sessions. The deployment may use Clerk development keys while a production
+domain is being configured. Bind `VERCEL_AUTOMATION_BYPASS_SECRET` to this
+project's Vercel Protection Bypass for Automation secret. For enrollment only,
 also bind the production migration connection as `DATABASE_URL_UNPOOLED`.
 The enrollment command provisions three dedicated Clerk users and assigns one
 role per user in the separate `production-release-verification` tenant:
@@ -36,10 +40,11 @@ role per user in the separate `production-release-verification` tenant:
 node scripts/verify-production-roles.mjs enroll
 ```
 
-For subsequent verification, bind `VERCEL_AUTOMATION_BYPASS_SECRET` to the
-existing Vercel Protection Bypass for Automation secret for this project.
-The verification runner does not require a database connection. Use a trusted
-runner because the Clerk backend key can manage production identities.
+After enrollment, run the **Production role verification** workflow from
+`main`. Set the Clerk publishable key as a variable and the Clerk backend key
+and Vercel automation credential as secrets in the `production-verification`
+GitHub environment. Verification does not need a database connection. Use a
+trusted runner because the Clerk backend key can manage identities.
 
 ```sh
 npx playwright install chromium
@@ -48,6 +53,6 @@ node scripts/verify-production-roles.mjs verify
 
 The runner uses Clerk sign-in tokens, verifies each signed-in identity and its
 permissions against the canonical production app, and revokes the sessions it
-creates. Vercel deployment protection and Clerk's normal production sign-in
-settings stay enabled. This probe verifies role access. The market-close and
+creates. Vercel deployment protection and the deployed app’s Clerk sign-in settings
+stay enabled. This probe verifies role access. The market-close and
 paper-order lifecycle acceptance checks require separate evidence.

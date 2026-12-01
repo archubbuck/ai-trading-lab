@@ -10,8 +10,32 @@ const actorId = 'production-release-verification-operator';
 const roles = ['strategy-reviewer', 'paper-trader', 'risk-admin'];
 const emailFor = role => `ai-trading-lab-production-${role}@example.com`;
 
+class VerificationError extends Error {}
+
 function requireCheck(condition, step) {
-  if (!condition) throw Error(step);
+  if (!condition) throw new VerificationError(step);
+}
+
+async function checkClerkInstance(client, publishableKey, bypassSecret) {
+  const encoded = publishableKey.slice(8);
+  const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+  const match = /^([a-z0-9.-]+)\$$/i.exec(decoded);
+  requireCheck(match, 'Invalid Clerk publishable key.');
+
+  const response = await fetch(origin + '/sign-in', {
+    headers: { 'x-vercel-protection-bypass': bypassSecret },
+    redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(15000)
+  });
+  requireCheck(response.ok, 'Could not reach the deployed sign-in page with the Vercel automation credential.');
+  const renderedKeys = (await response.text()).match(/pk_(?:test|live)_[A-Za-z0-9+/=]+/g) ?? [];
+  requireCheck(renderedKeys.includes(publishableKey),
+    'CLERK_PUBLISHABLE_KEY does not match the deployed app.');
+
+  const { data } = await client.domains.list();
+  requireCheck(data.some(domain => {
+    const frontend = domain.frontendApiUrl;
+    return frontend === match[1] || frontend === 'https://' + match[1];
+  }), 'CLERK_SECRET_KEY does not match the deployed Clerk instance.');
 }
 
 async function findAccount(client, role, provision) {
@@ -111,10 +135,16 @@ async function main() {
   const mode = process.argv[2];
   requireCheck(process.argv.length === 3 && ['enroll', 'verify'].includes(mode),
     'Choose exactly one operation: enroll or verify.');
-  const { CLERK_SECRET_KEY: secretKey, CLERK_PUBLISHABLE_KEY: publishableKey } = process.env;
-  requireCheck(secretKey?.startsWith('sk_live_') && publishableKey?.startsWith('pk_live_'),
-    'Production Clerk credentials are required.');
+  const {
+    CLERK_SECRET_KEY: secretKey, CLERK_PUBLISHABLE_KEY: publishableKey,
+    VERCEL_AUTOMATION_BYPASS_SECRET: bypassSecret
+  } = process.env;
+  requireCheck(['test', 'live'].some(type =>
+    secretKey?.startsWith(`sk_${type}_`) && publishableKey?.startsWith(`pk_${type}_`)),
+  'Supply matching development or production Clerk keys for the deployed app.');
+  requireCheck(bypassSecret, 'Vercel automation credential is required.');
   const client = createClerkClient({ secretKey });
+  await checkClerkInstance(client, publishableKey, bypassSecret);
   if (mode === 'enroll') {
     // Check that the operator credential is configured before creating Clerk accounts.
     const db = migrationDb();
@@ -131,7 +161,6 @@ async function main() {
     console.log('Enrolled three separate Clerk identities in the production release verification tenant.');
     return;
   }
-  requireCheck(process.env.VERCEL_AUTOMATION_BYPASS_SECRET, 'Vercel automation credential is required.');
   await clerkSetup();
   const browser = await chromium.launch();
   try {
@@ -144,8 +173,9 @@ async function main() {
   }
 }
 
-main().catch(() => {
+main().catch(error => {
   // SDK and browser errors can include headers, URLs or tokens.
-  console.error('Production role enrollment or verification failed. Check the selected operation and credentials.');
+  console.error(error instanceof VerificationError ? error.message :
+    'Production role enrollment or verification failed. Check the selected operation and credentials.');
   process.exitCode = 1;
 });
