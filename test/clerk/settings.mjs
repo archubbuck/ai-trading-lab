@@ -1,6 +1,6 @@
 import { roleFixtureConnection } from '../../scripts/seed-role-fixtures.mjs';
 
-export const baseURL='http://127.0.0.1:3217';
+export const baseURL='http://localhost:3217';
 
 export const roles={
   viewer:{canManage:false,canPropose:false,canReview:false},
