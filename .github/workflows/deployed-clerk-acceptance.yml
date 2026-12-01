@@ -1,0 +1,34 @@
+name: Provision deployed Clerk acceptance roles
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployed-clerk-acceptance
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: deployed-clerk-acceptance
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Provision and verify the dedicated acceptance accounts
+        run: node scripts/deployed-clerk-fixtures.mjs --apply
+        env:
+          LAB_HOSTED_CLERK_PUBLISHABLE_KEY: ${{ vars.LAB_HOSTED_CLERK_PUBLISHABLE_KEY }}
+          LAB_HOSTED_FIXTURE_ACTOR: ${{ vars.LAB_HOSTED_FIXTURE_ACTOR }}
+          LAB_HOSTED_CLERK_SECRET_KEY: ${{ secrets.LAB_HOSTED_CLERK_SECRET_KEY }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
