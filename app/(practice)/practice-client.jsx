@@ -10,7 +10,7 @@ import {
 
 const legacyStorageKey = 'trading-lab.practices.v1';
 const PracticeContext = createContext(null);
-const links = [['/', 'Practice'], ['/my-account', 'My Account'], ['/lessons', 'Lessons']];
+const links = [['/', 'Practice'], ['/my-account', 'My Account'], ['/lessons', 'Lessons'], ['/stocks', 'Stocks']];
 
 async function requestPractice(input) {
   const response = await fetch('/api/practice', input ? {
@@ -108,7 +108,7 @@ export function PracticeLayout({ children, offline }) {
             Trading Lab
           </Link>
           <nav aria-label="Primary">
-            {links.map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined}>{label}</Link>)}
+            {links.map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : href === '/stocks' && pathname.startsWith('/stocks/') ? 'location' : undefined}>{label}</Link>)}
           </nav>
           <span className="practice-mode">Practice money</span>
         </div>
