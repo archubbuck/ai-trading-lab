@@ -1429,7 +1429,7 @@ test('end-of-day valuation retries missing prices and values the reconciled ledg
  }finally{await Promise.all([db.close(),otherDb.close()]);}
 });
 
-import { loadPractice, savePractice } from '../lib/practice-store.mjs';
+import { loadPractice, savePractice, savePracticeTrade } from '../lib/practice-store.mjs';
 
 test('practice persists progress, isolates accounts, and rejects concurrent stale writes', { skip: !process.env.TEST_DATABASE_URL }, async () => {
  const db = createPostgresDatabase(new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }));
@@ -1451,6 +1451,67 @@ test('practice persists progress, isolates accounts, and rejects concurrent stal
   assert.equal(imported.account.cash, 999_500);
   assert.equal((await savePractice(db, other, { revision: 4, import: historical })).status, 409);
   assert.equal((await savePractice(db, owner, { revision: 2, action: buy.action })).status, 422);
+ } finally {
+  await db.close();
+ }
+});
+
+test('market orders share legacy lesson cash and retain immutable receipts', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+ const db = createPostgresDatabase(new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }));
+ try {
+  await migrateLab(db);
+  const owner = crypto.randomUUID().replaceAll('-', '').repeat(2);
+  const other = crypto.randomUUID().replaceAll('-', '').repeat(2);
+  const lesson = action => ({ revision: action.type === 'advance' ? 3 : 4, action });
+  const log = [{ type: 'start', id: 'first-trade' }, { type: 'buy', quantity: 1 }];
+  await db.query('INSERT INTO lab_practice_accounts (owner_hash,actions) VALUES ($1,$2)', [owner, JSON.stringify(log)]);
+  const order = { id: crypto.randomUUID(), revision: 2, instrumentId: 'crypto:btc-usd', side: 'buy', budgetCents: 50_000 };
+  const quote = {
+   instrumentId: order.instrumentId, priceUsd: '100000', quantityIncrementAtoms: '1',
+   source: 'Fixture', observationId: 'btc-quote-1',
+   observedAt: '2026-11-28T12:00:00Z', filledAt: '2026-11-28T12:00:01Z'
+  };
+  const results = await Promise.all([
+   savePracticeTrade(db, owner, order, quote),
+   savePracticeTrade(db, owner, order, quote)
+  ]);
+  assert.deepEqual(results.map(result => result.status), [200, 200]);
+  assert.deepEqual(results[0].receipt, results[1].receipt);
+  assert.equal(results[0].receipt.quantityAtoms, '500000');
+  assert.equal(results[0].account.cash, 940_000);
+
+  const advance = await savePractice(db, owner, lesson({ type: 'advance' }));
+  assert.equal(advance.status, 200);
+  assert.equal((await savePractice(db, owner, { revision: 4, action: { type: 'sell', quantity: 1 } })).status, 422);
+  const finish = await savePractice(db, owner, lesson({ type: 'finish' }));
+  assert.equal(finish.account.cash, 949_500);
+  assert.equal(finish.account.receipts[0].cash, 999_500);
+  assert.equal(finish.account.receipts[0].trades.length, 2);
+  assert.deepEqual((await loadPractice(db, owner)).account, finish.account);
+
+  const retry = await savePracticeTrade(db, owner, order, null);
+  assert.deepEqual(retry.receipt, results[0].receipt);
+  assert.equal((await savePracticeTrade(db, owner, { ...order, budgetCents: 10_000 }, quote)).status, 409);
+  assert.equal((await loadPractice(db, other)).account.cash, 1_000_000);
+  const raceOrder = { ...order, revision: 1, budgetCents: 995_000 };
+  assert.equal((await savePractice(db, other, { revision: 0, action: log[0] })).status, 200);
+  const racing = await Promise.all([
+   savePracticeTrade(db, other, raceOrder, quote),
+   savePractice(db, other, { revision: 1, action: log[1] })
+  ]);
+  assert.deepEqual(racing.map(result => result.status).sort(), [200, 409]);
+  const racedAccount = (await loadPractice(db, other)).account;
+  assert.equal(racedAccount.cash, racing[0].status === 200 ? 5_000 : 990_000);
+  assert.equal((await db.query('SELECT count(*)::int AS total FROM lab_practice_fills WHERE owner_hash=$1', [owner])).rows[0].total, 1);
+  await assert.rejects(db.query('UPDATE lab_practice_fills SET receipt=receipt WHERE owner_hash=$1', [owner]));
+  await assert.rejects(db.query('UPDATE lab_practice_accounts SET actions=actions WHERE owner_hash=$1', [owner]));
+
+  const sell = { ...order, id: crypto.randomUUID(), revision: 5, side: 'sell', sellAll: true };
+  const sold = await savePracticeTrade(db, owner, sell, { ...quote, priceUsd: '110000', observationId: 'btc-quote-2' });
+  assert.equal(sold.status, 200);
+  assert.equal(sold.account.cash, 1_004_500);
+  assert.deepEqual(sold.account.positions, []);
+  assert.equal((await savePracticeTrade(db, owner, order, null)).receipt.priceUsd, '100000');
  } finally {
   await db.close();
  }
