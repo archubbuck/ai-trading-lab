@@ -47,7 +47,8 @@ TO lab_runtime;
 
 GRANT SELECT, UPDATE ON public.lab_market_watch TO lab_runtime;
 GRANT SELECT, INSERT ON public.lab_practice_accounts TO lab_runtime;
-GRANT UPDATE (actions) ON public.lab_practice_accounts TO lab_runtime;
+GRANT UPDATE (actions, state) ON public.lab_practice_accounts TO lab_runtime;
+GRANT SELECT, INSERT ON public.lab_practice_fills TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.accelerate_quotas, public.lab_market_leases TO lab_runtime;
 GRANT INSERT ON public.accelerate_audit_events, public.lab_paper_halt_events, public.accelerate_provenance_artifacts TO lab_runtime;
 GRANT SELECT ON public.lab_paper_halt_events TO lab_runtime;
@@ -85,3 +86,5 @@ GRANT UPDATE (state,broker_status,updated_at) ON public.lab_paper_broker_cancels
 GRANT SELECT, INSERT ON public.lab_paper_dispatches TO lab_runtime;
 GRANT UPDATE (finished_at) ON public.lab_paper_dispatches TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.lab_scheduled_evaluations TO lab_runtime;
+
+GRANT SELECT, INSERT ON public.lab_practice_property_marks TO lab_runtime;

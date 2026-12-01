@@ -1,6 +1,6 @@
 # AI Trading Lab
 
-AI Trading Lab teaches trading through a simulated practice account. Start with $10,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Each practice round can be completed once and uses the same account. PostgreSQL saves guest practice progress. An HTTP-only cookie identifies the guest account without requiring sign-in. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
+AI Trading Lab teaches trading through a simulated practice account. Start with $100,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Each practice round can be completed once and uses the same account. PostgreSQL saves guest practice progress. An HTTP-only cookie identifies the guest account without requiring sign-in. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
 
 ## Start
 
@@ -279,3 +279,11 @@ checked at proposal and simulation time. Independent approval, reconciliation,
 fresh quotes and deterministic execution risk checks still apply. Signal-linked
 orders are excluded from broker dispatch. Existing evaluation artifacts remain
 readable and require a new scheduled evaluation to include signal information.
+
+## Multi-asset practice
+
+The Markets page uses one guest practice account for stocks, BTC/USD, ETH/USD, and fractional interests in the curated property catalog. All trades are simulated. New accounts receive $100,000 once. Existing accounts keep their original balance and lesson progress, including accounts that began with $10,000.
+
+Apply the practice migrations and runtime grants before deploying. Enable order entry for verified asset classes through the server-only `LAB_PRACTICE_TRADING` comma-separated setting (`stock,crypto,property`). Alpaca data credentials supply equity and crypto prices. Create an API key in the [RentCast API dashboard](https://app.rentcast.io/app/api) and set it as the Production secret `RENTCAST_API_KEY` in the Trading Lab Vercel project. Verify both property pages show a current RentCast estimate before enabling property order entry. The application records the time each estimate was retrieved, refreshes it on demand after a day, and pauses fills after three days without a successful refresh. Recorded sales and valuation snapshots are shown separately. Stock and crypto order entry requires a quote up to 30 seconds old. Production fills use zero simulated commission and a 0.5% re-confirmation tolerance. Closing a position whose proceeds round below one cent may return zero cents.
+
+Local demo and Vercel preview use dated sample data and a temporary practice account. Hosted orders and holdings use PostgreSQL. Removing an asset class from the flag pauses its order entry while preserving its holdings and receipts.
