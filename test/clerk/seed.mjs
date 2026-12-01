@@ -29,12 +29,16 @@ async function fixtureUser(client,role) {
 export default async function seed() {
   const {secretKey,databaseURL}=settings();
   const db=createPostgresDatabase(new pg.Pool({connectionString:databaseURL,max:1}));
+  let stage='apply fixture migrations';
   try {
     await migrateLab(db);
+    stage='request a Clerk testing token';
     await clerkSetup();
     const client=createClerkClient({secretKey});
     const accounts=[];
+    stage='provision Clerk fixture users';
     for (const role of Object.keys(roles)) accounts.push([role,(await fixtureUser(client,role)).id]);
+    stage='assign tenant roles';
     await db.transaction(async tx=>{
       const grants=createPostgresScopedGrantStore(tx);
       await tx.query('INSERT INTO lab_tenants(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING',[tenantId,'Clerk role fixtures']);
@@ -49,8 +53,10 @@ export default async function seed() {
         });
       }
     });
-  } catch {
-    throw Error('Clerk role setup failed. Check the isolated instance and database settings privately.');
+  } catch (error) {
+    const status=Number.isInteger(error?.status) && error.status>=400 && error.status<=599
+      ? ` (HTTP ${error.status})` : '';
+    throw Error(`Clerk role setup could not ${stage}${status}.`);
   } finally {
     await db.close();
   }

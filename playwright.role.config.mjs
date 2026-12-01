@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
 import { baseURL, settings } from './test/clerk/settings.mjs';
 
@@ -17,6 +18,7 @@ export default defineConfig({
       DATABASE_URL:databaseURL,LAB_APP_URL:baseURL,LAB_LOCAL_DEMO:'0',
       NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KEY:publishableKey,
       AUTHENTICATION_CLERK_SECRET_KEY:secretKey,
+      CLERK_ENCRYPTION_KEY:randomBytes(32).toString('hex'),
       ALPACA_API_KEY_ID:'',ALPACA_API_SECRET_KEY:'',LAB_EXTERNAL_PAPER_ENABLED:'0'
     }
   }
