@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 const destinations = [
-  { label: 'Backtests', href: '/' },
+  { label: 'Backtests', href: '/backtests' },
   { label: 'Batches', href: '/batches', related: ['/research-jobs', '/portfolio'] },
   { label: 'Market', href: '/market' },
   { label: 'Research', href: '/research-sources', related: ['/research-discovery', '/reports'] },
@@ -26,6 +26,8 @@ export default function AppHeader({ offline, account }) {
 
   useEffect(() => setMenuOpen(false), [pathname]);
 
+  if (['/', '/my-account', '/lessons'].includes(pathname)) return null;
+
   function dismissMenu(event) {
     if (event.key === 'Escape' && menuOpen) {
       setMenuOpen(false);
@@ -37,7 +39,7 @@ export default function AppHeader({ offline, account }) {
     <header className="app-header" onKeyDown={dismissMenu}>
       <a className="app-skip-link" href="#app-content">Skip to content</a>
       <div className="app-header-inner">
-        <Link className="app-brand" href="/" onClick={() => setMenuOpen(false)}>
+        <Link className="app-brand" href="/backtests" onClick={() => setMenuOpen(false)}>
           <span className="app-brand-mark" aria-hidden="true"><i /><i /><i /></span>
           <span>Trading Lab</span>
         </Link>

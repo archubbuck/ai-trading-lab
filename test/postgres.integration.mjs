@@ -1428,3 +1428,30 @@ test('end-of-day valuation retries missing prices and values the reconciled ledg
   assert.equal((await tickCloseValuations(db,{loadCalendar:async()=>assert.fail('Paused books must not fetch')})).inspected,0);
  }finally{await Promise.all([db.close(),otherDb.close()]);}
 });
+
+import { loadPractice, savePractice } from '../lib/practice-store.mjs';
+
+test('practice persists progress, isolates accounts, and rejects concurrent stale writes', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+ const db = createPostgresDatabase(new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }));
+ try {
+  await migrateLab(db);
+  const owner = crypto.randomUUID().replaceAll('-', '').repeat(2);
+  const other = crypto.randomUUID().replaceAll('-', '').repeat(2);
+  const start = { revision: 0, action: { type: 'start', id: 'first-trade' } };
+  const starts = await Promise.all([savePractice(db, owner, start), savePractice(db, owner, start)]);
+  assert.deepEqual(starts.map(result => result.status).sort(), [200, 409]);
+  const buy = { revision: 1, action: { type: 'buy', quantity: 1 } };
+  const buys = await Promise.all([savePractice(db, owner, buy), savePractice(db, owner, buy)]);
+  assert.deepEqual(buys.map(result => result.status).sort(), [200, 409]);
+  assert.equal((await loadPractice(db, owner)).account.cash, 990_000);
+  assert.equal((await loadPractice(db, other)).account.cash, 1_000_000);
+  const historical = [start.action, buy.action, { type: 'advance' }, { type: 'finish' }];
+  const imported = await savePractice(db, other, { revision: 0, import: historical });
+  assert.equal(imported.status, 200);
+  assert.equal(imported.account.cash, 999_500);
+  assert.equal((await savePractice(db, other, { revision: 4, import: historical })).status, 409);
+  assert.equal((await savePractice(db, owner, { revision: 2, action: buy.action })).status, 422);
+ } finally {
+  await db.close();
+ }
+});

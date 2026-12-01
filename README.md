@@ -1,6 +1,6 @@
 # AI Trading Lab
 
-AI Trading Lab supports US equity research, historical backtesting and internal paper simulation using the consolidated Accelerate SDK.
+AI Trading Lab teaches trading through a simulated practice account. Start with $10,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Each practice round can be completed once and uses the same account. PostgreSQL saves guest practice progress. An HTTP-only cookie identifies the guest account without requiring sign-in. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
 
 ## Start
 
@@ -64,7 +64,7 @@ Set `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` server-side (Vercel sensitiv
 
 ## PostgreSQL and migrations
 
-Set production `DATABASE_URL` to the pooled Neon connection for the restricted `lab_runtime` role. Apply `scripts/runtime-grants.sql` as the migration owner after creating the role. The runtime role reads the migration journal and appends audit events. Apply additional runtime grants when a migration adds tables that the application uses.
+Set production `DATABASE_URL` to the pooled Neon connection for the restricted `lab_runtime` role. Apply `scripts/runtime-grants.sql` as the migration owner after creating the role. The runtime role reads the migration journal and appends audit events. Apply additional runtime grants when a migration adds tables that the application uses. The practice experience requires the `lab-practice-accounts/1` migration and the corresponding runtime grants. For local database-backed practice, set `DATABASE_URL` and run with `LAB_LOCAL_DEMO` unset. Local offline demos and hosted previews use temporary practice progress.
 
 Supply the direct `DATABASE_URL_UNPOOLED` connection for the migration owner from an operator environment. Run `npm run db:migrate -- --dry-run`, `npm run db:migrate`, then repeat the dry run to verify an empty plan. Preview persistence stays disabled and production connection variables belong only in their intended environment.
 
@@ -116,7 +116,7 @@ Risk administrators can record a valuation during a trusted exchange session. Ea
 
 Run `npm run check:architecture` to validate pinned family imports against the published SDK catalog and package exports. The gate also restricts the pure strategy, accounting, and risk modules to imports from other pure modules. Pass pricing and accounting dependencies at the call boundary. The catalog identifies installed entry points. Project discovery and scoped feature-flag edits are available through Accelerate's source checkout under `tools/operations`. The published SDK does not install that agent CLI.
 
-Start with `LAB_LOCAL_DEMO=1 npm run dev` for local deterministic fixtures and uploaded datasets. The homepage defaults to the fixture and omits provider-backed actions in this mode. The server denies Alpaca requests from the offline identity. Unset the flag for normal signed-in operation.
+Start with `LAB_LOCAL_DEMO=1 npm run dev` for local deterministic fixtures and uploaded datasets. The research page at `/backtests` defaults to the fixture and omits provider-backed actions in this mode. The server denies Alpaca requests from the offline identity. Unset the flag for normal signed-in operation.
 
 ### Point-in-time portfolio research
 
