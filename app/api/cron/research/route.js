@@ -22,6 +22,10 @@ export async function GET(req){
   const db=runtimeDb();if(!db)throw Error('Database required');
   const discovery=discoveryCronEnabled();
   const dispatched=discovery?await discoveryScheduler(db).tick():false;
+  // Publish close-time signals in the same nightly invocation that queues them.
+  const evaluations=evaluationCronEnabled()
+   ? await dispatchScheduledEvaluations(db).catch(()=>({queued:0,waiting:0,errors:1}))
+   : null;
   const workflowNames=[...researchWorkflowNames,discoveryDefinition.name,scheduledEvaluationDefinition.name];
   if(researchAiConfig())workflowNames.push(draftDefinition.name);
   const jobs=(await db.query(`
@@ -30,17 +34,17 @@ export async function GET(req){
     AND state->'plan'->>'name'=ANY($1::text[])
     AND state->'steps'->($2::text)->>'phase' IS DISTINCT FROM 'approval'
     AND state->>'status' IN ('running','unwinding')
-   ORDER BY COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2
-  `,[workflowNames,draftReviewPath])).rows;
+   ORDER BY (state->'plan'->>'name'=$3) DESC,
+    COALESCE((SELECT max(cursor) FROM accelerate_workflow_history h WHERE h.instance_id=accelerate_workflows.id),0),id LIMIT 2
+  `,[workflowNames,draftReviewPath,scheduledEvaluationDefinition.name])).rows;
   const runner=researchRunner(db);
   const valuations=closeValuationCronEnabled()
    ? tickCloseValuations(db).catch(()=>({inspected:0,recorded:0,waiting:0,errors:1}))
    : Promise.resolve(null);
-  const [outcomes,reportWork,paperPoll,evaluations,closeValuations,marketRecovery]=await Promise.all([
+  const [outcomes,reportWork,paperPoll,closeValuations,marketRecovery]=await Promise.all([
    Promise.allSettled(jobs.map(j=>advanceResearchJob(runner,j.id))),
    valuations.then(()=>tickDailyReports(db)).catch(()=>({queued:0,published:0,failures:1})),
    pollActivePaperDispatch(db).catch(()=>{logger.warn('Paper polling unavailable');return false}),
-   evaluationCronEnabled()?dispatchScheduledEvaluations(db).catch(()=>({queued:0,waiting:0,errors:1})):null,
    valuations,
    operationalFlags().marketCron?syncMarket(db,{resumeOnly:true,signal:AbortSignal.timeout(35000)})
     .catch(()=>({status:'unavailable',failures:[]})):null
