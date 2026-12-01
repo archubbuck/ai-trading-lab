@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST, resolvePaperAccountId, verifyPaperAccount } from '../lib/alpaca-paper.mjs';
+import { createPaperBroker, paperClientOrderId, paperOrderPayload, PAPER_HOST, readPaperPreflight, resolvePaperAccountId, verifyPaperAccount } from '../lib/alpaca-paper.mjs';
 
 const accountId='4a8b03dc-9c4c-4b69-94e5-3080490783a2';
 const id='2bf16571-fc1e-4c37-9181-01f1a38b8dce';
@@ -126,4 +126,27 @@ test('operator diagnostics can verify a paper account while broker execution is 
  await assert.rejects(verifyPaperAccount({
   env:{...readOnlyEnv,VERCEL_ENV:'preview'},transport
  }),/diagnostics disabled/);
+});
+
+test('sandbox preflight is tenant-scoped and reads only the configured paper account and order counts',async()=>{
+ const preflightEnv={...env,LAB_EXTERNAL_PAPER_ENABLED:'0',LAB_PAPER_PREFLIGHT_TENANT_ID:'trading-lab'};
+ let positions=[];
+ const paths=[];
+ const transport={async send(req){
+  assert.equal(req.method,'GET');
+  paths.push(req.url);
+  if(req.url==='/v2/account')return {status:200,body:{...account,cash:'100000.0000',currency:'USD'}};
+  if(req.url==='/v2/positions')return {status:200,body:positions};
+  return {status:200,body:[]};
+ }};
+ await assert.rejects(readPaperPreflight('other',{env:preflightEnv,transport}),/disabled for tenant/);
+ assert.deepEqual(paths,[]);
+ assert.deepEqual(await readPaperPreflight('trading-lab',{env:preflightEnv,transport}),{
+  ready:true,cash:'100000.00',positionCount:0,openOrderCount:0
+ });
+ assert.deepEqual(paths,['/v2/account','/v2/positions','/v2/orders?status=open&limit=100']);
+ positions=[{symbol:'AAPL',qty:'1',side:'long',asset_class:'us_equity'}];
+ assert.deepEqual(await readPaperPreflight('trading-lab',{env:preflightEnv,transport}),{
+  ready:false,cash:'100000.00',positionCount:1,openOrderCount:0
+ });
 });
