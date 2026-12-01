@@ -72,6 +72,7 @@ async function verifyAccounts(client,accounts,env) {
         }});
         if (response.status()>=400) throw Error('Deployment protection check failed.');
         await page.goto(origin);
+        if (new URL(page.url()).origin!==origin) throw Error('The deployed app redirected away from its configured origin.');
         const ticket=await client.signInTokens.createSignInToken({userId,expiresInSeconds:60});
         attemptedSignIn=true;
         await clerk.signIn({page,signInParams:{strategy:'ticket',ticket:ticket.token}});
