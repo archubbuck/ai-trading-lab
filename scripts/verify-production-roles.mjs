@@ -160,7 +160,52 @@ async function prepareSchedule(role, request) {
   }
 }
 
-async function verifyRole(browser, client, role, user, mode) {
+async function verifySignalApproval(browser, client, accounts) {
+  const evidenceId = process.env.ROLE_VERIFICATION_EVIDENCE_ID;
+  requireCheck(/^[a-f0-9]{64}$/.test(evidenceId ?? ''), 'Supply the completed scheduled evaluation evidence ID.');
+  const users = new Map(accounts);
+  const booksPath = '/api/paper-books';
+  const reason = 'Hosted internal verification for issue #33';
+  await verifyRole(browser, client, 'risk-admin', users.get('risk-admin'), 'verify', async admin => {
+    const evidence = await admin('/api/evaluations?id=' + evidenceId);
+    const signal = evidence.scheduledEvaluation?.signal;
+    requireCheck(evidence.status === 'complete' && evidence.feed === 'iex' &&
+      signal?.symbol === verificationSchedule.symbol && signal.strategy === verificationSchedule.strategy &&
+      signal.strategyVersion === verificationSchedule.version && signal.flat === 'buy',
+    'The saved evaluation has no qualifying paper buy signal.');
+    const { books } = await admin(booksPath);
+    const matches = books.filter(book => book.name === verificationBook);
+    requireCheck(matches.length === 1 && matches[0].halted, 'The dedicated verification portfolio must be halted.');
+    const bookId = matches[0].id;
+    const book = await admin(booksPath + '?id=' + encodeURIComponent(bookId));
+    const broker = await admin('/api/paper-broker-reconciliation?bookId=' + encodeURIComponent(bookId));
+    requireCheck(book.externalExecution === false && broker.mapped === false && book.positions.length === 0 &&
+      book.orders.every(order => order.payload?.signalEvidence === evidenceId),
+    'The portfolio contains a broker mapping, positions, or another test order.');
+    const mark = await admin(booksPath, { action: 'mark', bookId });
+    requireCheck(mark.marked, 'The current market session could not be marked.');
+    try {
+      await admin(booksPath, { action: 'halt', bookId, halted: false, reason });
+      const order = await verifyRole(browser, client, 'paper-trader', users.get('paper-trader'), 'verify', async trader => {
+        const proposed = await trader(booksPath,
+          { action: 'proposeSignal', bookId, evidenceId, shares: 1, limitPrice: '500.00' });
+        requireCheck(typeof proposed.id === 'string' && ['proposed', 'approved'].includes(proposed.state),
+          'The signal proposal did not reach an expected state.');
+        await trader(booksPath, { action: 'decide', bookId, id: proposed.id, decision: 'approved', reason }, 403);
+        return proposed;
+      });
+      const approval = await admin(booksPath, { action: 'decide', bookId, id: order.id, decision: 'approved', reason });
+      requireCheck(approval.state === 'approved', 'Independent approval was not recorded.');
+      console.log(`Verified hosted proposal and independent approval: ${order.id}`);
+    } finally {
+      await admin(booksPath, { action: 'halt', bookId, halted: true, reason });
+      const restored = await admin(booksPath + '?id=' + encodeURIComponent(bookId));
+      requireCheck(restored.book?.halted === true, 'Verification portfolio halt could not be confirmed.');
+    }
+  });
+}
+
+async function verifyRole(browser, client, role, user, mode, operation) {
   const context = await browser.newContext();
   const bypass = { 'x-vercel-protection-bypass': process.env.VERCEL_AUTOMATION_BYPASS_SECRET };
   const page = await context.newPage();
@@ -210,14 +255,17 @@ async function verifyRole(browser, client, role, user, mode) {
         requireCheck(result.status() === 403, 'The paper trader can access risk-only reconciliation.');
       }
     }
-    if (mode === 'prepare-schedule') {
-      await prepareSchedule(role, async (path, data) => {
+    if (mode === 'prepare-schedule' || operation) {
+      const request = async (path, data, expectedStatus) => {
         const options = { headers: { ...bypass, origin }, maxRedirects: 0 };
         const response = data === undefined ? await page.request.get(origin + path, options) :
           await page.request.post(origin + path, { ...options, data });
-        requireCheck(response.ok(), `Hosted verification request failed for ${role} (HTTP ${response.status()}).`);
+        requireCheck(expectedStatus === undefined ? response.ok() : response.status() === expectedStatus,
+          `Hosted verification request failed for ${role} (HTTP ${response.status()}).`);
         return response.json();
-      });
+      };
+      if (operation) return await operation(request);
+      await prepareSchedule(role, request);
     }
   } finally {
     try {
@@ -236,7 +284,7 @@ async function verifyRole(browser, client, role, user, mode) {
 
 async function main() {
   const mode = process.argv[2];
-  requireCheck(process.argv.length === 3 && ['enroll', 'verify', 'prepare-schedule', 'enroll-sandbox', 'verify-sandbox'].includes(mode),
+  requireCheck(process.argv.length === 3 && ['enroll', 'verify', 'prepare-schedule', 'enroll-sandbox', 'verify-sandbox', 'verify-proposal'].includes(mode),
     'Choose exactly one supported enrollment or verification operation.');
   const profile = mode.endsWith('-sandbox') ? sandbox : release;
   const provision = mode.startsWith('enroll');
@@ -271,6 +319,10 @@ async function main() {
   await clerkSetup();
   const browser = await chromium.launch();
   try {
+    if (mode === 'verify-proposal') {
+      await verifySignalApproval(browser, client, accounts);
+      return;
+    }
     for (const [role, user] of accounts) {
       await verifyRole(browser, client, role, user, mode);
       console.log(`Verified production role: ${role}`);
