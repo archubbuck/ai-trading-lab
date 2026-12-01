@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getStockDirectory, getStockPrices, stockDemo } from '../../../../lib/stock-directory.mjs';
+import { previewPrices } from '../../../../lib/preview-stock-prices.mjs';
 import { stockSymbol } from '../../../../lib/stocks.mjs';
 
 const price = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -10,7 +11,7 @@ export async function generateMetadata({ params }) {
   return { title: stockSymbol.test(symbol.toUpperCase()) ? symbol.toUpperCase() + ' | Trading Lab' : 'Stocks | Trading Lab' };
 }
 
-function PriceHistory({ prices }) {
+function PriceHistory({ prices, snapshotSource }) {
   const first = prices[0];
   const latest = prices.at(-1);
   const low = Math.min(...prices.map(point => point.close));
@@ -28,7 +29,9 @@ function PriceHistory({ prices }) {
       </svg>
       <div className="practice-chart-labels"><span>{first.date}</span><span>{latest.date}</span></div>
     </>}
-    <p>Historical closing prices from Alpaca’s IEX feed.</p>
+    <p>{snapshotSource
+      ? <><a href={snapshotSource}>Stock Analysis</a> historical closing prices, recorded for this preview.</>
+      : 'Historical closing prices from Alpaca’s IEX feed.'}</p>
   </>;
 }
 
@@ -60,7 +63,7 @@ export default async function Stock({ params }) {
     </div>
     <section className="practice-card">
       <h2>Recent price history</h2>
-      {prices?.length ? <PriceHistory prices={prices} /> : <p>{stockDemo()
+      {prices?.length ? <PriceHistory prices={prices} snapshotSource={stockDemo() ? previewPrices[ticker]?.source : undefined} /> : <p>{stockDemo()
         ? 'Historical prices are unavailable in the preview.'
         : prices ? 'No recent closing prices are available from IEX.' : 'Price history is temporarily unavailable.'}</p>}
     </section>
