@@ -1,5 +1,5 @@
 import { access, forbidden } from '../../../../lib/access.mjs';
-import { PaperAccountError, paperDiagnosticsEnabled, resolvePaperAccountId, verifyPaperAccount } from '../../../../lib/alpaca-paper.mjs';
+import { PaperAccountError, paperDiagnosticsEnabled, paperPreflightAllowed, readPaperPreflight, resolvePaperAccountId, verifyPaperAccount } from '../../../../lib/alpaca-paper.mjs';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -10,8 +10,14 @@ export async function GET(req) {
   if (!subject || subject.local) return forbidden();
   const enabled=paperDiagnosticsEnabled();
   if (!enabled) return Response.json({enabled:false,verified:false},{headers});
+  const query=new URL(req.url).searchParams;
+  if (query.get('preflight')==='1' && !paperPreflightAllowed(subject.tenantId)) return forbidden();
   try {
-    if (new URL(req.url).searchParams.get('resolveAccountId')==='1') {
+    if (query.get('preflight')==='1') {
+      const preflight=await readPaperPreflight(subject.tenantId);
+      return Response.json({enabled:true,verified:true,preflight},{headers});
+    }
+    if (query.get('resolveAccountId')==='1') {
       const accountId=await resolvePaperAccountId();
       return Response.json({enabled:true,accountId},{headers});
     }
