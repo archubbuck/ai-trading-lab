@@ -46,6 +46,8 @@ GRANT SELECT, INSERT, UPDATE ON
 TO lab_runtime;
 
 GRANT SELECT, UPDATE ON public.lab_market_watch TO lab_runtime;
+GRANT SELECT, INSERT ON public.lab_practice_accounts TO lab_runtime;
+GRANT UPDATE (actions) ON public.lab_practice_accounts TO lab_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.accelerate_quotas, public.lab_market_leases TO lab_runtime;
 GRANT INSERT ON public.accelerate_audit_events, public.lab_paper_halt_events, public.accelerate_provenance_artifacts TO lab_runtime;
 GRANT SELECT ON public.lab_paper_halt_events TO lab_runtime;

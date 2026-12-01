@@ -1,6 +1,6 @@
 # AI Trading Lab
 
-AI Trading Lab teaches trading through a simulated practice account. Start with $10,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Each practice round can be completed once and uses the same account. Practice progress stays in the current browser. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
+AI Trading Lab teaches trading through a simulated practice account. Start with $10,000 in practice money, trade fictional shares, and learn how price changes affect your balance. Each practice round can be completed once and uses the same account. PostgreSQL saves guest practice progress. An HTTP-only cookie identifies the guest account without requiring sign-in. Research and internal paper simulation tools use the consolidated Accelerate SDK and are accessible separately from the practice experience at `/backtests`.
 
 ## Start
 
@@ -64,7 +64,7 @@ Set `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` server-side (Vercel sensitiv
 
 ## PostgreSQL and migrations
 
-Set production `DATABASE_URL` to the pooled Neon connection for the restricted `lab_runtime` role. Apply `scripts/runtime-grants.sql` as the migration owner after creating the role. The runtime role reads the migration journal and appends audit events. Apply additional runtime grants when a migration adds tables that the application uses.
+Set production `DATABASE_URL` to the pooled Neon connection for the restricted `lab_runtime` role. Apply `scripts/runtime-grants.sql` as the migration owner after creating the role. The runtime role reads the migration journal and appends audit events. Apply additional runtime grants when a migration adds tables that the application uses. The practice experience requires the `lab-practice-accounts/1` migration and the corresponding runtime grants. For local database-backed practice, set `DATABASE_URL` and run with `LAB_LOCAL_DEMO` unset. Local offline demos and hosted previews use temporary practice progress.
 
 Supply the direct `DATABASE_URL_UNPOOLED` connection for the migration owner from an operator environment. Run `npm run db:migrate -- --dry-run`, `npm run db:migrate`, then repeat the dry run to verify an empty plan. Preview persistence stays disabled and production connection variables belong only in their intended environment.
 

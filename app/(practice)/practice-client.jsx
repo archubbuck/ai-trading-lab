@@ -8,76 +8,87 @@ import {
   portfolioValue, priceOf, readPracticeLog, scenarios, startingCash
 } from '../../lib/practice.mjs';
 
-const storageKey = 'trading-lab.practices.v1';
+const legacyStorageKey = 'trading-lab.practices.v1';
 const PracticeContext = createContext(null);
 const links = [['/', 'Practice'], ['/my-account', 'My Account'], ['/lessons', 'Lessons']];
 
-export function PracticeLayout({ children }) {
+async function requestPractice(input) {
+  const response = await fetch('/api/practice', input ? {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input)
+  } : { cache: 'no-store' });
+  const { account } = await response.json();
+  if (!account) throw new Error('Practice unavailable');
+  return { account, status: response.status };
+}
+
+async function initializePractice() {
+  const { account } = await requestPractice();
+  if (account.revision) return { account };
+  let legacy;
+  try {
+    const raw = localStorage.getItem(legacyStorageKey);
+    if (!raw) return { account };
+    legacy = readPracticeLog(raw).log;
+  } catch {
+    return { account };
+  }
+  if (!legacy.length) return { account };
+  const imported = await requestPractice({ revision: 0, import: legacy });
+  if (imported.status === 200) {
+    try {
+      localStorage.removeItem(legacyStorageKey);
+    } catch {
+      // The server already saved the history.
+    }
+  }
+  return imported;
+}
+
+export function PracticeLayout({ children, offline }) {
   const router = useRouter();
   const pathname = usePathname();
   const [account, setAccount] = useState(createPracticeAccount);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(offline);
   const [notice, setNotice] = useState('');
   const pending = useRef(false);
-  const temporary = useRef(false);
+  const initial = useRef(null);
 
   useEffect(() => {
-    function refresh() {
-      if (temporary.current) return;
-      try {
-        setAccount(readPracticeLog(localStorage.getItem(storageKey)).account);
-      } catch {
-        temporary.current = true;
-        setNotice('Saved practice is unavailable. You can practice for this visit.');
-      }
-    }
-    function synchronize(event) {
-      if (event.key === storageKey || event.key === null) refresh();
-    }
-    refresh();
-    setReady(true);
-    window.addEventListener('storage', synchronize);
-    return () => window.removeEventListener('storage', synchronize);
-  }, []);
+    if (offline) return;
+    let active = true;
+    initial.current ??= initializePractice();
+    initial.current.then(result => {
+      if (!active) return;
+      setAccount(result.account);
+      setReady(true);
+    }, () => {
+      if (active) setNotice('Could not load saved practice. Try again.');
+    });
+    return () => { active = false; };
+  }, [offline]);
 
   async function act(action) {
     if (!ready || pending.current) return false;
     pending.current = true;
-    const apply = () => {
-      let saved;
-      if (!temporary.current) {
-        try {
-          saved = readPracticeLog(localStorage.getItem(storageKey));
-        } catch {
-          temporary.current = true;
-          setNotice('Saved practice is unavailable. You can practice for this visit.');
-        }
-      }
-      const current = saved?.account ?? account;
-      if (current.revision !== account.revision) {
-        setAccount(current);
-        setNotice('Practice changed in another tab. Review the updated activity before trying again.');
-        return false;
-      }
-      const updated = applyPracticeAction(current, action);
-      if (updated === current) return false;
-
-      if (saved) {
-        try {
-          localStorage.setItem(storageKey, JSON.stringify([...saved.log, action]));
-          setNotice('');
-        } catch {
-          temporary.current = true;
-          setNotice('Your latest changes could not be saved. They are available for this visit.');
-        }
-      }
-      setAccount(updated);
-      return true;
-    };
     try {
-      return navigator.locks && !temporary.current
-        ? await navigator.locks.request(storageKey, apply)
-        : apply();
+      if (offline) {
+        const next = applyPracticeAction(account, action);
+        setAccount(next);
+        return next !== account;
+      }
+      const result = await requestPractice({ action, revision: account.revision });
+      setAccount(result.account);
+      const messages = {
+        409: 'Practice changed in another tab. Review the updated account and try again.',
+        422: 'That move is unavailable. Choose another action.'
+      };
+      setNotice(messages[result.status] ?? '');
+      return result.status === 200;
+    } catch {
+      setNotice('Could not confirm that choice was saved. Try again to refresh your account.');
+      return false;
     } finally {
       pending.current = false;
     }
@@ -103,8 +114,10 @@ export function PracticeLayout({ children }) {
         </div>
       </header>
       <main className="practice-main" id="practice-content" tabIndex={-1}>
-        {notice && <p className="practice-notice" role="status">{notice}</p>}
-        <PracticeContext.Provider value={{ account, ready, act, begin }}>
+        {notice && <p className="practice-notice" role="status">
+          {notice} {!ready && <button onClick={() => window.location.reload()}>Reload practice</button>}
+        </p>}
+        <PracticeContext.Provider value={{ account, ready, act, begin, offline }}>
           {children}
         </PracticeContext.Provider>
       </main>
@@ -289,12 +302,12 @@ function History({ values }) {
 }
 
 export function Account() {
-  const { account, ready } = useContext(PracticeContext);
+  const { account, ready, offline } = useContext(PracticeContext);
   const { round } = account;
   const peak = Math.max(...account.history);
   return (
     <>
-      <div className="practice-title"><h1>My Account</h1><p>Your practice account is saved in this browser.</p></div>
+      <div className="practice-title"><h1>My Account</h1><p>{offline ? 'Practice in this demo lasts for this visit.' : 'Your practice progress is saved automatically.'}</p></div>
       {!ready ? <p role="status">Loading practice account…</p> : (
         <div className="practice-grid">
           <div className="practice-stack">
