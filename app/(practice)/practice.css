@@ -142,3 +142,10 @@
   .practice-card { padding: 19px; }
   .practice-lesson { align-items: flex-start; flex-direction: column; gap: 10px; }
 }
+
+.stock-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; }
+.stock-search label { grid-column: 1 / -1; color: var(--practice-muted); }
+.stock-search input { margin: 0; min-height: 44px; background: var(--practice-surface); color: var(--practice-ink); border-color: var(--practice-line); }
+.stock-results li { padding: 0; }
+.stock-results a { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; color: var(--practice-primary); }
+.stock-results small { margin-left: auto; color: var(--practice-muted); }
