@@ -17,6 +17,7 @@
     "paper:map": "node --env-file-if-exists=.env.local scripts/paper-map.mjs",
     "recovery:check": "node --env-file-if-exists=.env.local scripts/recovery-check.mjs",
     "release:smoke": "node --env-file-if-exists=.env.local scripts/release-smoke.mjs",
+    "test:seed-roles": "node scripts/seed-role-fixtures.mjs",
     "test:postgres": "node --test test/postgres.integration.mjs",
     "check:architecture": "node scripts/check-architecture.mjs"
   },

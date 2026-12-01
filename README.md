@@ -81,6 +81,13 @@ The production cron runs daily at 03:00 UTC (Vercel Hobby-compatible cadence). C
 ## Clerk access
 Use the Vercel Marketplace Clerk integration or standard Clerk keys. The application accepts NEXT_PUBLIC_AUTHENTICATION_CLERK_PUBLISHABLE_KEY and AUTHENTICATION_CLERK_SECRET_KEY. Configure LAB_APP_URL to the canonical HTTPS origin. Clerk verifies user and live session status, and Accelerate enforces database-backed tenant permissions. Sign in at /sign-in. An operator must provision the exact Clerk user ID (user_...) in accelerate_identities, exactly one active lab_memberships row, and a scoped role grant. Never provision by email alone or grant access automatically. Preview API access remains denied until isolated storage is available. Existing OIDC schema definitions are retained for migration compatibility, but custom login/callback/session issuance is disabled. Local demo is offline only. Production must remain protected by Vercel Authentication until real sign-in is verified. The unit and PostgreSQL suites inject a verified identity boundary; actual Clerk session verification must also be smoke-tested with the configured service.
 
+### Local role fixtures
+
+Create an empty PostgreSQL database named `trading_lab_role_test` on loopback and run `npm run test:seed-roles` with `TEST_DATABASE_URL` set to that database. The command applies the current migrations and prints a stable identity for each active role in the isolated fixture tenant. Reapplication preserves existing grants and their audit records.
+
+These fixture IDs are for tests that inject a verified identity, such as the PostgreSQL authorization suite. They have no passwords or Clerk login. The service fixture tests machine permissions. Hosted acceptance requires distinct enrolled Clerk identities for the independent operators.
+
+
 ## Operational diagnostics
 Authenticated `/api/health` reports sanitized database, migration and provider-configuration health. Research operations emit correlation IDs, elapsed time, and append-only Accelerate audit events. The SDK emits a counter, duration histogram and spans through OpenTelemetry when a provider is registered. Audit triggers reject UPDATE, DELETE and TRUNCATE. Audit storage failures return 503. Inspect persisted results before retrying. The market and research cron flags default to disabled and require production. External paper brokerage and AI inference remain disabled.
 
