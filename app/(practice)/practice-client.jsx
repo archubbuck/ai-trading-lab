@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { AppShell, Button, InlineNotice } from '@accelerate/react/components';
+import { AppShell, Button, InlineNotice, MetricCard } from '@accelerate/react/components';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   applyPracticeAction, comparePracticeRule, createPracticeAccount, milestones, money,
@@ -176,13 +176,12 @@ function Balance({ account, total }) {
   const cashOnly = total == null && Boolean(account.positions?.length);
   const value = total ?? (cashOnly ? account.cash : portfolioValue(account));
   const change = value - account.history[0];
-  return (
-    <section className="practice-balance" aria-label="Practice balance">
-      <p>{cashOnly ? 'Available cash' : 'Practice balance'}</p>
-      <strong>{money(value)}</strong>
-      <span>{!cashOnly && changeLabel(change) + ' overall'}</span>
-    </section>
-  );
+  return <MetricCard
+    className="practice-balance"
+    label={cashOnly ? 'Available cash' : 'Practice balance'}
+    value={money(value)}
+    description={cashOnly ? undefined : changeLabel(change) + ' overall'}
+  />;
 }
 
 function Round({ round, account, act }) {

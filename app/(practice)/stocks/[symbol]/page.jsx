@@ -1,3 +1,4 @@
+import { DataTable, DetailList } from '@accelerate/react/components';
 import TradeTicket from '../../trade-ticket.jsx';
 import { stockInstrument } from '../../../../lib/practice-instruments.mjs';
 import { tradingEnabled } from '../../../../lib/practice-pricing.mjs';
@@ -30,25 +31,28 @@ function PriceStatistics({ prices }) {
   ];
   return <>
     <p>{first.date} to {latest.date}</p>
-    <dl className="stock-facts">
-      {metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-    </dl>
+    <DetailList items={metrics.map(([label, value]) => ({ id: label, label, value }))} />
   </>;
 }
 
 function HistoricalPrices({ prices }) {
-  return <div className="stock-history-table">
-    <table aria-labelledby="daily-closes-heading">
-      <thead><tr><th scope="col">Trading date</th><th scope="col">Close</th><th scope="col">Change from prior close</th></tr></thead>
-      <tbody>
-        {prices.map(({ date, close }, index) => {
-          const prior = prices[index - 1]?.close;
-          return <tr key={date}><th scope="row">{date}</th><td>{price.format(close)}</td>
-            <td>{prior === undefined ? '—' : percentage.format(close / prior - 1)}</td></tr>;
-        }).reverse()}
-      </tbody>
-    </table>
-  </div>;
+  return <DataTable caption="Daily closing prices" hideCaption>
+    <thead><tr>
+      <th scope="col">Trading date</th>
+      <th scope="col" data-align="end">Close</th>
+      <th scope="col" data-align="end">Change from prior close</th>
+    </tr></thead>
+    <tbody>
+      {prices.map(({ date, close }, index) => {
+        const prior = prices[index - 1]?.close;
+        return <tr key={date}>
+          <th scope="row">{date}</th>
+          <td data-align="end">{price.format(close)}</td>
+          <td data-align="end">{prior === undefined ? '—' : percentage.format(close / prior - 1)}</td>
+        </tr>;
+      }).reverse()}
+    </tbody>
+  </DataTable>;
 }
 
 const millions = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
@@ -82,22 +86,21 @@ function ResearchSection({ section, stock, research }) {
     ];
     return <>
       <p>Analyst estimates recorded on {data.captured}.</p>
-      <dl className="stock-facts">
-        {metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      </dl>
+      <DetailList items={metrics.map(([label, value]) => ({ id: label, label, value }))} />
       <p>Source <a href={data.source}>S&amp;P Global consensus via Stock Analysis</a></p>
     </>;
   }
+  const facts = [
+    ['Company', stock.name],
+    ['Ticker', stock.symbol],
+    ['Exchange', stock.exchange],
+    ['SEC industry', data?.industry],
+    ['Business address', data?.location],
+    ['Fiscal year end (MM/DD)', data?.fiscalYearEnd],
+    ['Website', data?.website && <a href={data.website}>Company site</a>]
+  ];
   return <>
-    <dl className="stock-facts">
-      <div><dt>Company</dt><dd>{stock.name}</dd></div>
-      <div><dt>Ticker</dt><dd>{stock.symbol}</dd></div>
-      {stock.exchange && <div><dt>Exchange</dt><dd>{stock.exchange}</dd></div>}
-      {data?.industry && <div><dt>SEC industry</dt><dd>{data.industry}</dd></div>}
-      {data?.location && <div><dt>Business address</dt><dd>{data.location}</dd></div>}
-      {data?.fiscalYearEnd && <div><dt>Fiscal year end (MM/DD)</dt><dd>{data.fiscalYearEnd}</dd></div>}
-      {data?.website && <div><dt>Website</dt><dd><a href={data.website}>Company site</a></dd></div>}
-    </dl>
+    <DetailList items={facts.filter(([, value]) => value).map(([label, value]) => ({ id: label, label, value }))} />
     {secUrl && <p>Source <a href={secUrl}>SEC EDGAR company record</a></p>}
   </>;
 }
@@ -106,7 +109,9 @@ function PriceSections({ stock, prices }) {
   if (!prices?.length) return (
     <section className="practice-card" id="history" aria-labelledby="history-heading">
       <h2 id="history-heading">Price history</h2>
-      <p>{prices ? 'No recent closing prices are available for this listing.' : 'Price history is temporarily unavailable.'}</p>
+      <DataTable caption="Price history" state={prices
+        ? { kind: 'empty', message: 'No recent closing prices are available for this listing.' }
+        : { kind: 'error', message: 'Price history is temporarily unavailable.' }} />
     </section>
   );
 
